@@ -674,6 +674,10 @@ public static class Api
                 var from = body?["from"]?.GetValue<string>() ?? "";
                 var toDir = body?["to"]?.GetValue<string>() ?? "";
 
+                // from 空着的话 SafeFull 会返回根目录，被当成"移动整个根"，报错也莫名其妙
+                if (string.IsNullOrWhiteSpace(from))
+                    return Results.Json(new { error = "缺 from：不知道要移动哪个文件" }, statusCode: 400);
+
                 var src = SafeFull(root, from);
                 var dstDir = SafeFull(root, toDir);
                 if (src is null || dstDir is null) return Results.Json(new { error = "越界路径" }, statusCode: 400);
@@ -681,25 +685,45 @@ public static class Api
                 var isDir = Directory.Exists(src);
                 if (!isDir && !File.Exists(src)) return Results.Json(new { error = "源文件不存在" }, statusCode: 404);
 
-                Directory.CreateDirectory(dstDir);
                 var dst = Path.Combine(dstDir, Path.GetFileName(src));
+
+                // 目标就是它自己（"移到它已经在的那个文件夹"）：当成成功，什么都不做。
+                // 以前这里会走到下面的 File.Exists(dst) 判定，直接回 409「目标里已经有同名文件」。
+                if (string.Equals(Path.GetFullPath(dst).TrimEnd(Path.DirectorySeparatorChar),
+                                  Path.GetFullPath(src).TrimEnd(Path.DirectorySeparatorChar),
+                                  StringComparison.OrdinalIgnoreCase))
+                    return Results.Json(new { ok = true, from = Rel(root, src), to = Rel(root, dst), dir = isDir, skipped = true });
 
                 if (isDir)
                 {
                     // 不能把文件夹移到它自己或它的子目录里
                     var srcFull = Path.GetFullPath(src).TrimEnd(Path.DirectorySeparatorChar);
                     var dstFull = Path.GetFullPath(dstDir).TrimEnd(Path.DirectorySeparatorChar);
-                    if (dstFull.Equals(srcFull, StringComparison.OrdinalIgnoreCase) ||
-                        dstFull.StartsWith(srcFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    // 拖到自己身上（或拖回它的父目录）都是没有实际动作的操作，不该报错
+                    if (dstFull.Equals(srcFull, StringComparison.OrdinalIgnoreCase))
+                        return Results.Json(new { ok = true, from = Rel(root, src), to = Rel(root, src), dir = true, skipped = true });
+                    if (dstFull.StartsWith(srcFull + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                    {
+                        Log.Write($"move rejected (self-subtree): from={from} to={toDir}");
                         return Results.Json(new { error = "不能移动到它自己里面" }, statusCode: 400);
+                    }
+                    // 到这里 dst 已经确认不是 src 自己 → 是真正的同名冲突
                     if (Directory.Exists(dst))
+                    {
+                        Log.Write($"move rejected (dir exists): from={from} to={toDir}");
                         return Results.Json(new { error = "目标里已经有同名文件夹" }, statusCode: 409);
+                    }
+                    Directory.CreateDirectory(dstDir);
                     Directory.Move(src, dst);
                 }
                 else
                 {
                     if (File.Exists(dst))
+                    {
+                        Log.Write($"move rejected (file exists): from={from} to={toDir}");
                         return Results.Json(new { error = "目标里已经有同名文件" }, statusCode: 409);
+                    }
+                    Directory.CreateDirectory(dstDir);
                     File.Move(src, dst);
                 }
                 return Results.Json(new { ok = true, from = Rel(root, src), to = Rel(root, dst), dir = isDir });

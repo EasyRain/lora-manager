@@ -234,6 +234,8 @@ const I18N = {
     '层': 'levels',
     '撤销移动': 'Undo move',
     '已移动到 ': 'Moved to ',
+    '把文件 ': 'Move file ',
+    '移到': 'to',
     '回到顶部': 'Back to top',
     '滚到底部': 'Scroll to bottom',
     '已加入 ': 'Added ',

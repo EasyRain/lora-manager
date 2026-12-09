@@ -17,7 +17,12 @@ let lastMove = null;
 let saveTimer = null;
 
 /* ---------------- 路径小工具 ---------------- */
-const parentOf = (rel) => (rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '');
+// 有些旧数据里路径是反斜杠（Windows 原生形式），统一成正斜杠再比较，否则
+// parentOf 会返回 ''，于是"移到它已经在的那个文件夹"会被当成真的移动。
+const normRel = (rel) => (rel || '').replace(/\\/g, '/').replace(/\/+$/, '');
+const parentOf = (rel) => { const r = normRel(rel); return r.includes('/') ? r.slice(0, r.lastIndexOf('/')) : ''; };
+// 两个目录是不是同一个（忽略分隔符、尾斜杠、大小写）
+const sameDir = (a, b) => normRel(a).toLowerCase() === normRel(b).toLowerCase();
 const nameOf = (rel) => rel.split('/').pop();
 const stemOf = (rel) => nameOf(rel).replace(/\.[^.]+$/, '');
 const norm = (s) => String(s || '').toLowerCase().replace(/[\s_()（）\[\]【】·・.,，、:：;；!！?？'"`~～\-—/\\]+/g, '');
@@ -1096,7 +1101,7 @@ async function moveCardTo(cardId, dir) {
   const c = lib.cards.find((x) => x.id === cardId);
   if (!c) return;
   const from = c.path ? parentOf(c.path) : (c.dir || '');
-  if (from === dir) return;
+  if (sameDir(from, dir)) return;
   if (c.path) {
     try {
       const d = await moveFile(c.path, dir);
@@ -1145,6 +1150,7 @@ function bindMoveDrop() {
       dragKey = null;
       const dir = el.dataset.dir ?? '';
       if (key.type === 'ghost') {
+        if (sameDir(parentOf(key.rel), dir)) return;
         try {
           const d = await moveFile(key.rel, dir);
           lastMove = { from: d.from, to: d.to };
@@ -1153,6 +1159,8 @@ function bindMoveDrop() {
           toast(t('已移动到 ') + dirLabel(dir));
         } catch (err) { toast(err.message, true); }
       } else if (key.type === 'dir') {
+        // 拖到自己身上，或拖进自己的子目录：前端直接忽略，不用惊动后端
+        if (sameDir(key.rel, dir) || normRel(dir).startsWith(normRel(key.rel) + '/')) return;
         try {
           await postJson('/api/move', { from: key.rel, to: dir });
           lastMove = null;
@@ -1351,11 +1359,14 @@ function bindDrag() {
     if (ghostHead) {                              // 还没建卡的 LoRA：也能拖
       if (e.target.closest('.acts')) { e.preventDefault(); return; }
       const ghost = ghostHead.closest('.card.ghost');
-      dragKey = { type: 'ghost', rel: ghost.dataset.ghost };
+      // data-ghost 在 .card-head 上；.card.ghost 上是 data-path。以前取错对象，rel 成了 undefined，
+      // 请求就发成 from=""，服务端把"根目录"当源，于是任何目标都报"不能移动到它自己里面"。
+      const rel = ghostHead.dataset.ghost || (ghost && ghost.dataset.path) || '';
+      dragKey = { type: 'ghost', rel };
       dragH = ghost.getBoundingClientRect().height;
       ghost.classList.add('dragging');
       e.dataTransfer.effectAllowed = 'move';
-      try { e.dataTransfer.setData('text/plain', ghost.dataset.ghost); } catch (_) {}
+      try { e.dataTransfer.setData('text/plain', rel); } catch (_) {}
       return;
     }
 
@@ -2250,7 +2261,18 @@ function openMove() {
   fillFolderSelect($('#mv-folder'), '');
   $('#modal-move').hidden = false;
   delete $('#modal-move').dataset.dirRel;
+  delete $('#modal-move').dataset.fileRel;
   $('#modal-move').dataset.ids = ids.join(',');
+}
+
+/* 文件版：移动单个还没有卡片的 LoRA 文件 */
+function openMoveFile(rel) {
+  $('#mv-head').innerHTML = t('把文件 ') + '<b>' + esc(nameOf(rel)) + '</b> ' + t('移到');
+  fillFolderSelect($('#mv-folder'), '');
+  $('#modal-move').hidden = false;
+  delete $('#modal-move').dataset.dirRel;
+  delete $('#modal-move').dataset.ids;
+  $('#modal-move').dataset.fileRel = rel;
 }
 
 /* 文件夹版：移动整个目录 */
@@ -2258,17 +2280,36 @@ function openMoveDir(rel) {
   $('#mv-head').innerHTML = t('把文件夹 ') + '<b>' + esc(nameOf(rel)) + '</b> ' + t('移到');
   fillFolderSelect($('#mv-folder'), '');
   $('#modal-move').hidden = false;
+  delete $('#modal-move').dataset.fileRel;
   $('#modal-move').dataset.ids = '';
   $('#modal-move').dataset.dirRel = rel;
 }
 
 async function doMove() {
+  const fileRel = $('#modal-move').dataset.fileRel;
+  if (fileRel) {                                  // 单个文件模式（没有卡片的 LoRA）
+    const folder = $('#mv-folder').value;
+    $('#modal-move').hidden = true;
+    delete $('#modal-move').dataset.fileRel;
+    if (sameDir(parentOf(fileRel), folder)) return;   // 已经在那个文件夹里
+    try {
+      const d = await postJson('/api/move', { from: fileRel, to: folder });
+      lastMove = { from: d.from, to: d.to };
+      await loadTree();
+      touch();
+      render();
+      toast(t('已移动到 ') + dirLabel(folder));
+    } catch (e) { toast(e.message, true); }
+    return;
+  }
+
   const dirRel = $('#modal-move').dataset.dirRel;
   if (dirRel) {                                   // 文件夹模式
     const folder = $('#mv-folder').value;
     $('#modal-move').hidden = true;
     delete $('#modal-move').dataset.dirRel;
-    if (parentOf(dirRel) === folder) return;
+    if (sameDir(parentOf(dirRel), folder)) return;
+    if (normRel(folder).startsWith(normRel(dirRel) + '/')) return toast(t('不能移动到它自己的子目录里'), true);
     try {
       const d = await postJson('/api/move', { from: dirRel, to: folder });
       lastMove = null;
@@ -2291,7 +2332,7 @@ async function doMove() {
       lastMove = { kind: 'dir', cardId: c.id, fromDir: c.dir || '' };
       c.dir = folder; ok++; continue;
     }
-    if (parentOf(c.path) === folder) { ok++; continue; }
+    if (sameDir(parentOf(c.path), folder)) { ok++; continue; }
     try {
       const d = await moveFile(c.path, folder);
       lastMove = { from: d.from, to: d.to };
@@ -2398,6 +2439,7 @@ function bind() {
         { label: t('新建大卡片'), show: !isHidden(rel), run: () => createEmptyCard(rel) },
         { sep: true, show: !isHidden(rel) },
         { label: t('重命名 LoRA 文件…'), run: () => renamePath(rel) },
+        { label: t('移动到…'), run: () => openMoveFile(rel) },
         { label: t('隐藏这个 LoRA'), show: !isHidden(rel), run: () => hidePath(rel) },
         { label: t('在资源管理器中显示'), run: () => revealPath(rel) },
         { label: t('在 Civitai 打开'), show: !!civState(rel, cardByPath(rel)).civitai, run: () => openCivitai(rel, cardByPath(rel)) },
