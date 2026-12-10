@@ -18,3 +18,6 @@ __pycache__/
 
 # 发布产物
 release/
+
+# 发布说明：只在本地给 publish.ps1 用，不进仓库（历史版本在 docs/release-notes/ 和 Releases 页）
+/release-notes-*.md
