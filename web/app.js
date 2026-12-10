@@ -166,6 +166,24 @@ function cycleTheme() {
   toast(t('主题：') + (next === 'auto' ? t('跟随系统') : next === 'light' ? t('亮色') : t('暗色')));
 }
 
+/* ---------------- 设置面板 ---------------- */
+function syncSettingsUI() {
+  const root = $('#set-root');
+  if (root) root.value = lib.root || tree.root || '';
+  const lang = $('#set-lang');
+  if (lang) lang.value = LANG === 'en' ? 'en' : 'zh';
+  const civ = $('#set-civ-site');
+  if (civ) civ.value = preferRed() ? 'red' : 'com';
+}
+
+function openSettings() {
+  syncSettingsUI();
+  $('#modal-settings').hidden = false;
+}
+function closeSettings() {
+  $('#modal-settings').hidden = true;
+}
+
 /* ---------------- 小工具 ---------------- */
 function toast(msg, err) {
   const t = $('#toast');
@@ -486,14 +504,14 @@ function matchTargets() {
 }
 
 function setMatchLabel(txt) {
-  const el = $('#match-label');
+  const el = $('#set-match-label');
   if (el && el.textContent !== txt) el.textContent = txt;
 }
 
 /* 空闲时按钮上直接显示还有多少"未匹配" */
 /* 匹配按钮的悬停提示（Shift 时换成"全部重匹配"） */
 function refreshMatchTitle(shift) {
-  const btn = $('#btn-match');
+  const btn = $('#set-match');
   if (!btn) return;
   if (matchRun) { btn.title = t('正在匹配，再点一次可停止'); return; }
   const n = matchTargets().length;
@@ -2517,15 +2535,6 @@ function bind() {
       { sep: true, show: !!lastMove },
       { label: t('刷新这个目录'), run: async () => { await loadTree(); render(); toast(t('已刷新')); } },
       { label: t('重新匹配全部 Civitai（清空缓存）'), run: () => rematchEverything() },
-      {
-        label: t('匹配链接优先用 civitai.red') + (preferRed() ? '  ✓' : ''),
-        run: () => {
-          setPreferRed(!preferRed());
-          toast(preferRed()
-            ? t('以后新匹配的用 civitai.red（已有的不会自动改）')
-            : t('以后新匹配的用 civitai.com（已有的不会自动改）'));
-        },
-      },
       { label: t('在资源管理器中打开'), run: () => revealPath(curDir) },
     ]);
   });
@@ -2619,12 +2628,13 @@ function bind() {
   /* 顶部按钮 */
   $('#btn-theme').addEventListener('click', cycleTheme);
 
-  $('#btn-lang').addEventListener('click', () => {
-    setLang(LANG === 'en' ? 'zh' : 'en');
-    $('#btn-lang').textContent = LANG === 'en' ? 'EN' : '中';
-    applyTheme(themeMode());
+  $('#set-lang').addEventListener('change', (e) => {
+    setLang(e.target.value === 'en' ? 'en' : 'zh');
+    applyStaticI18n();
+    applyTheme(themeMode());      // 主题按钮文案也要跟着换语言
+    syncSettingsUI();
     render();
-    refreshMatchTitle(false);        // 换了语言，tooltip 也要跟着换
+    refreshMatchTitle(false);     // 换了语言，tooltip 也要跟着换
   });
 
   if (mql) {
@@ -2635,6 +2645,22 @@ function bind() {
 
 
   $('#btn-undo').addEventListener('click', () => undoMove());
+
+  $('#btn-settings').addEventListener('click', openSettings);
+  $('#set-close').addEventListener('click', closeSettings);
+  $('#set-done').addEventListener('click', closeSettings);
+  $('#modal-settings').addEventListener('click', (e) => {
+    if (e.target === $('#modal-settings')) closeSettings();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !$('#modal-settings').hidden) { e.preventDefault(); closeSettings(); }
+  });
+  $('#set-civ-site').addEventListener('change', (e) => {
+    const red = e.target.value === 'red';
+    setPreferRed(red);
+    toast(red ? t('以后新匹配的用 civitai.red（已有的不会自动改）')
+              : t('以后新匹配的用 civitai.com（已有的不会自动改）'));
+  });
 
   $('#btn-top').addEventListener('click', () => $('#scroller').scrollTo({ top: 0, behavior: 'smooth' }));
   $('#btn-bottom').addEventListener('click', () => {
@@ -2686,22 +2712,8 @@ function bind() {
     });
   }
 
-  const matchBtn = $('#btn-match');
-  matchBtn.addEventListener('click', (e) => {
-    if (e.shiftKey) return rematchEverything();
-    matchAll();
-  });
-  const syncMatchHint = (e) => {
-    if (matchRun) return;                      // 匹配中不要干扰进度文案
-    setMatchLabel(e.shiftKey ? t('全部重新匹配') : t('匹配 Civitai'));
-    refreshMatchTitle(e.shiftKey);
-  };
-  matchBtn.addEventListener('mouseenter', syncMatchHint);
-  matchBtn.addEventListener('mousemove', syncMatchHint);
-  // 按着 Shift 离开时不要改文案：宽度一变，指针就在边缘反复进出，观感是"闪一下"
-  matchBtn.addEventListener('mouseleave', (e) => {
-    if (!matchRun && !e.shiftKey) updateMatchButton();
-  });
+  $('#set-match').addEventListener('click', () => matchAll());
+  $('#set-rematch').addEventListener('click', () => rematchEverything());
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Shift' && !matchRun) { setMatchLabel(t('全部重新匹配')); refreshMatchTitle(true); }
   });
@@ -2709,7 +2721,7 @@ function bind() {
     if (e.key === 'Shift' && !matchRun) updateMatchButton();
   });
 
-  $('#btn-root').addEventListener('click', async () => {
+  $('#set-root-change').addEventListener('click', async () => {
     const cur = lib.root || tree.root;
     const p = await askText(t('LoRA 根目录（改完会重新扫描）：'), cur);
     if (!p || !p.trim() || p.trim() === cur) return;
@@ -2719,7 +2731,7 @@ function bind() {
     catch (e) { toast(e.message, true); }
   });
 
-  $('#btn-reveal').addEventListener('click', () => fetch('/api/reveal', { method: 'POST' }).catch(() => {}));
+  $('#set-reveal').addEventListener('click', () => fetch('/api/reveal', { method: 'POST' }).catch(() => {}));
 
   $('#btn-merge').addEventListener('click', () => {
     const t = mergedText();
@@ -3009,8 +3021,7 @@ function bind() {
   const qlang = usp.get('lang');
   if (qlang === 'en' || qlang === 'zh') setLang(qlang);
   applyStaticI18n();
-  const langBtn = $('#btn-lang');
-  if (langBtn) langBtn.textContent = LANG === 'en' ? 'EN' : '中';
+  syncSettingsUI();
   const qp = usp.get('theme');
   if (qp && THEME_ORDER.includes(qp)) localStorage.setItem(THEME_KEY, qp);
   applyTheme(themeMode());
