@@ -200,7 +200,7 @@ let TAGMAP = null, TAG_LOADING = false;
 function loadTags() {
   if (TAGMAP || TAG_LOADING) return;
   TAG_LOADING = true;
-  fetch('tags.txt')
+  fetch('/api/tags')
     .then((r) => r.text())
     .then((txt) => {
       const m = new Map();
@@ -352,8 +352,41 @@ function syncSettingsUI() {
   if (hl) hl.checked = (localStorage.getItem(HILITE_KEY) || '0') === '1';
 }
 
+async function refreshTagsInfo() {
+  const el = $('#set-tags-info');
+  if (!el) return;
+  try {
+    const d = await (await fetch('/api/tags/info')).json();
+    if (d.error) { el.textContent = d.error; return; }
+    const when = d.updatedAt ? new Date(d.updatedAt).toLocaleString() : '';
+    el.textContent = (d.source === 'cache' ? t('已更新') : t('随包内置'))
+      + ' · ' + (d.count || 0).toLocaleString() + t(' 条')
+      + (d.source === 'cache' && when ? ' · ' + when : '');
+  } catch (e) { el.textContent = e.message; }
+}
+
+async function updateTagsDb() {
+  const btn = $('#set-tags-update');
+  const old = btn.textContent;
+  btn.disabled = true;
+  btn.textContent = t('更新中…');
+  try {
+    const d = await postJson('/api/tags/update', {});
+    TAGMAP = null;
+    loadTags();
+    await refreshTagsInfo();
+    toast(t('词表已更新：') + (d.rows || 0).toLocaleString() + t(' 条'));
+  } catch (e) {
+    toast(t('更新失败：') + e.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = old;
+  }
+}
+
 function openSettings() {
   syncSettingsUI();
+  refreshTagsInfo();
   $('#modal-settings').hidden = false;
 }
 function closeSettings() {
@@ -2852,6 +2885,7 @@ function bind() {
     toast(t('已复制 ') + list.length + t(' 个触发词'));
   });
 
+  $('#set-tags-update').addEventListener('click', updateTagsDb);
   $('#btn-settings').addEventListener('click', openSettings);
   $('#set-close').addEventListener('click', closeSettings);
   $('#set-done').addEventListener('click', closeSettings);

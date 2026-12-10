@@ -1,8 +1,10 @@
 using System.Net;
 using System.Runtime.InteropServices;
+using Microsoft.Data.Sqlite;
 using Microsoft.VisualBasic.FileIO;
 using System.Windows.Forms;
 using System.Net.Sockets;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -25,6 +27,10 @@ public static class Api
     public static string DataDir => Path.Combine(BaseDir, "data");
     public static string ImgDir => Path.Combine(DataDir, "images");
     public static string LibPath => Path.Combine(DataDir, "library.json");
+    /// <summary>更新过的 tag 词表（优先于随包内置的那份）</summary>
+    public static string TagsCachePath => Path.Combine(DataDir, "tags.txt");
+    public static string TagsBundledPath => Path.Combine(WebDir, "tags.txt");
+    public const string TagDbUrl = "https://raw.githubusercontent.com/ffdkj/ffdkj-Danbooru_Tag-Chinese-English-Translation-Table/main/tag.sqlite";
 
     static readonly JsonSerializerOptions Pretty = new()
     {
@@ -634,6 +640,80 @@ public static class Api
             }
             catch (Exception e)
             {
+                return Results.Json(new { error = e.Message }, statusCode: 500);
+            }
+        });
+
+        // ---- tag 词表：优先用更新过的，没有就用随包内置的 ----
+        app.MapGet("/api/tags", () =>
+        {
+            var p = File.Exists(TagsCachePath) ? TagsCachePath : TagsBundledPath;
+            return File.Exists(p)
+                ? Results.File(p, "text/plain; charset=utf-8")
+                : Results.Text("", "text/plain; charset=utf-8");
+        });
+
+        app.MapGet("/api/tags/info", () =>
+        {
+            try
+            {
+                var cached = File.Exists(TagsCachePath);
+                var p = cached ? TagsCachePath : TagsBundledPath;
+                long count = 0;
+                DateTime? updated = null;
+                if (File.Exists(p))
+                {
+                    var fi = new FileInfo(p);
+                    updated = fi.LastWriteTime;
+                    count = File.ReadLines(p).Count();
+                }
+                return Results.Json(new { source = cached ? "cache" : "bundled", updatedAt = updated, count });
+            }
+            catch (Exception e) { return Results.Json(new { error = e.Message }, statusCode: 500); }
+        });
+
+        // 从上游仓库拉最新 tag.sqlite，转成本地三列格式
+        app.MapPost("/api/tags/update", async () =>
+        {
+            var tmp = Path.Combine(DataDir, "tag.db.download");
+            var outTmp = TagsCachePath + ".tmp";
+            try
+            {
+                using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+                http.DefaultRequestHeaders.UserAgent.ParseAdd("LoRA-Manager");
+                using (var resp = await http.GetAsync(TagDbUrl, HttpCompletionOption.ResponseHeadersRead))
+                {
+                    resp.EnsureSuccessStatusCode();
+                    using var fs = File.Create(tmp);
+                    await resp.Content.CopyToAsync(fs);
+                }
+
+                var rows = 0;
+                using (var conn = new SqliteConnection($"Data Source={tmp};Mode=ReadOnly"))
+                {
+                    conn.Open();
+                    using var cmd = conn.CreateCommand();
+                    cmd.CommandText = "select name, category, cn_name from tags where post_count >= 100 order by name";
+                    using var rd = cmd.ExecuteReader();
+                    using var w = new StreamWriter(outTmp, false, new UTF8Encoding(false));
+                    while (rd.Read())
+                    {
+                        var name = rd.IsDBNull(0) ? "" : rd.GetString(0);
+                        if (string.IsNullOrWhiteSpace(name) || name.Contains(',')) continue;
+                        var cat = rd.IsDBNull(1) ? 0 : rd.GetInt32(1);
+                        var cn = rd.IsDBNull(2) ? "" : rd.GetString(2).Replace("\t", " ").Replace("\r", " ").Replace("\n", " ");
+                        w.Write(cat); w.Write('\t'); w.Write(name); w.Write('\t'); w.WriteLine(cn);
+                        rows++;
+                    }
+                }
+                File.Move(outTmp, TagsCachePath, true);
+                try { File.Delete(tmp); } catch { }
+                return Results.Json(new { ok = true, rows, bytes = new FileInfo(TagsCachePath).Length });
+            }
+            catch (Exception e)
+            {
+                try { File.Delete(tmp); } catch { }
+                try { File.Delete(outTmp); } catch { }
                 return Results.Json(new { error = e.Message }, statusCode: 500);
             }
         });
