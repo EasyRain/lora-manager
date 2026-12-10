@@ -195,26 +195,80 @@ function triggersOf(rel) {
 
 const reEsc = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+/* danbooru 词表：cat 0 一般 / 1 画师 / 3 版权 / 4 角色 / 5 元数据 */
+let TAGMAP = null, TAG_LOADING = false;
+function loadTags() {
+  if (TAGMAP || TAG_LOADING) return;
+  TAG_LOADING = true;
+  fetch('tags.txt')
+    .then((r) => r.text())
+    .then((txt) => {
+      const m = new Map();
+      txt.split('\n').forEach((line) => {
+        const i = line.indexOf('\t');
+        if (i < 0) return;
+        m.set(normTag(line.slice(i + 1)), line.slice(0, i));
+      });
+      TAGMAP = m;
+      if (hlEnabled()) render();     // 词表到了再画一次，之前是纯文本
+    })
+    .catch(() => { TAGMAP = new Map(); })
+    .finally(() => { TAG_LOADING = false; });
+}
+
+/* 质量词不在 booru 词表里，但提示词里常见，单独给一色 */
+const QUALITY = new Set(['masterpiece', 'best_quality', 'good_quality', 'normal_quality',
+  'worst_quality', 'low_quality', 'bad_quality', 'high_quality', 'great_quality',
+  'score_7', 'score_8', 'score_9', 'very_aesthetic', 'aesthetic']);
+
+const normTag = (s) => s.replace(/\\([()])/g, '$1').replace(/\s+/g, '_').trim().toLowerCase();
+
+/* 一段（逗号之间）是不是已知的 booru tag / @画师 */
+function segClass(raw) {
+  const core = raw.trim()
+    .replace(/^[([{]+/, '').replace(/[)\]}{]+$/, '')
+    .replace(/:\s*[\d.]+\s*$/, '').trim();
+  if (!core) return '';
+  if (core.startsWith('@')) return 'hl-artist';
+  const key = normTag(core);
+  if (QUALITY.has(key)) return 'hl-qual';
+  if (!TAGMAP) return '';
+  const cat = TAGMAP.get(key);
+  if (cat === '1') return 'hl-artist';
+  if (cat === '4') return 'hl-char';
+  if (cat === '3') return 'hl-copy';
+  if (cat === '5') return 'hl-meta';
+  return cat === undefined ? '' : 'hl-tag';
+}
+
+function hlSegment(raw, trigRe, slots) {
+  let s = esc(raw);
+  if (trigRe) s = s.replace(trigRe, (m) => { slots.push(m); return '\u0001' + (slots.length - 1) + '\u0002'; });
+  if (/[()\[\]<>_|:]/.test(raw)) {
+    s = s.replace(/&lt;lora:([^&]*?)&gt;/gi, '<span class="hl-lora">&lt;lora:$1&gt;</span>');
+    s = s.replace(/__([\w\-\/]+)__/g, '<span class="hl-wild">__$1__</span>');
+    for (let i = 0; i < 4; i++) {
+      s = s.replace(/\(([^()]*?)\s*:\s*([\d.]+)\)/g,
+        '<span class="hl-w">(<span class="hl-grp">$1</span>:<span class="hl-num">$2</span>)</span>');
+    }
+    s = s.replace(/\[([^\[\]]*?\|[^\[\]]*?)\]/g, '<span class="hl-sel">[$1]</span>');
+  }
+  const cls = segClass(raw);
+  return cls ? '<span class="' + cls + '">' + s + '</span>' : s;
+}
+
 function hlHTML(text, triggers) {
   if (!text) return '';
-  let s = esc(text);
+  if (!TAGMAP) loadTags();
   const slots = [];
-  // 触发词先换成占位符：后面的语法替换不会碰到 span 属性里的字
+  let trigRe = null;
   const words = (triggers || []).filter(Boolean).sort((a, b) => b.length - a.length);
   if (words.length) {
-    const alt = words.map((w) => reEsc(esc(w))).join('|');
-    const re = new RegExp('(?<![\\w-])(?:' + alt + ')(?![\\w-])', 'gi');
-    s = s.replace(re, (m) => { slots.push(m); return '\u0001' + (slots.length - 1) + '\u0002'; });
+    trigRe = new RegExp('(?<![\\w-])(?:' + words.map((w) => reEsc(w)).join('|') + ')(?![\\w-])', 'gi');
   }
-  s = s.replace(/&lt;lora:([^&]*?)&gt;/gi, '<span class="hl-lora">&lt;lora:$1&gt;</span>');
-  s = s.replace(/__([\w\-\/]+)__/g, '<span class="hl-wild">__$1__</span>');
-  for (let i = 0; i < 4; i++) {
-    s = s.replace(/\(([^()]*?)\s*:\s*([\d.]+)\)/g,
-      '<span class="hl-w">(<span class="hl-grp">$1</span>:<span class="hl-num">$2</span>)</span>');
-  }
-  s = s.replace(/\[([^\[\]]*?\|[^\[\]]*?)\]/g, '<span class="hl-sel">[$1]</span>');
-  s = s.replace(/\u0001(\d+)\u0002/g, (_, i) => '<span class="hl-trig">' + slots[+i] + '</span>');
-  return s;
+  const out = text.split(/([,，])/).map((seg) =>
+    (seg === ',' || seg === '，' || !seg.trim()) ? esc(seg) : hlSegment(seg, trigRe, slots)).join('');
+  return out.replace(/\u0001(\d+)\u0002/g, (_, i) => '<span class="hl-trig">' + slots[+i] + '</span>');
 }
 
 /* ---------------- LoRA 信息弹窗 ---------------- */
@@ -237,7 +291,7 @@ async function openMeta(rel) {
   if (d.dim) row(t('维度'), d.dim + ' / α ' + (d.alpha || d.dim));
   if (d.resolution) row(t('分辨率'), d.resolution);
   const trig = d.triggers || [];
-  row(t('触发词'), trig.length ? t('点一下复制单个') : t('（元数据里没有）'));
+  row(t('触发词'), trig.length ? t('点一下复制单个') : t('无'));
   if (trig.length) rows.push('<div class="chips">' + trig.map((w) => `<span class="chip" data-copy-word="${esc(w)}">${esc(w)}</span>`).join('') + '</div>');
   $('#meta-body').innerHTML = rows.join('');
   $('#meta-title').textContent = d.title || rel.split('/').pop();

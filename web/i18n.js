@@ -234,6 +234,7 @@ const I18N = {
     '层': 'levels',
     '撤销移动': 'Undo move',
     '已移动到 ': 'Moved to ',
+    '无': 'None',
     'LoRA 信息': 'LoRA info',
     'LoRA 信息…': 'LoRA info…',
     '文件': 'File',

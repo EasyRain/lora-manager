@@ -25,6 +25,8 @@
   --overlay:rgba(0,0,0,.55);
   --hl-trig:#7ee0a3; --hl-lora:#c79bff; --hl-wild:#ffc46b;
   --hl-w:#8fc3ff; --hl-num:#ff9d7a; --hl-sel:#ffd76b;
+  --hl-tag:#8fa6bd; --hl-artist:#ff92c2; --hl-char:#b9a4ff;
+  --hl-copy:#e0b070; --hl-meta:#8c9aa8; --hl-qual:#6fd7d0;
 }
 
 :root[data-theme="light"]{
@@ -333,6 +335,12 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .cb .hl-num{color:var(--hl-num)}
 .cb .hl-sel{color:var(--hl-sel)}
 .cb .hl-grp{color:var(--hl-w)}
+.cb .hl-tag{color:var(--hl-tag)}
+.cb .hl-artist{color:var(--hl-artist)}
+.cb .hl-char{color:var(--hl-char)}
+.cb .hl-copy{color:var(--hl-copy)}
+.cb .hl-meta{color:var(--hl-meta)}
+.cb .hl-qual{color:var(--hl-qual)}
 
 /* ---------- LoRA 信息弹窗 ---------- */
 #modal-meta .sheet{width:min(560px,94vw); height:auto; max-height:min(720px,86vh)}
