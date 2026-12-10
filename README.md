@@ -135,6 +135,11 @@ library.json.bak       # 每次保存自动留的上一版
 - 只支持 Windows（用了 WinForms + WebView2）。
 - 界面中英双语，但**你自己的卡片内容不会被翻译**。
 
+## 第三方数据 / Third-party data
+
+提示词高亮用的 tag 分类与中文翻译来自 [ffdkj 的 danbooru 中英文对照表](https://github.com/ffdkj/ffdkj-Danbooru_Tag-Chinese-English-Translation-Table)（MIT），
+见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。数据文件是 `web/tags.txt`。
+
 ## 未签名说明 / Unsigned build
 
 发布包**没有做代码签名**（个人项目没买证书）。所以第一次运行时 Windows SmartScreen 会拦一下：

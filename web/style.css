@@ -25,7 +25,7 @@
   --overlay:rgba(0,0,0,.55);
   --hl-trig:#7ee0a3; --hl-lora:#c79bff; --hl-wild:#ffc46b;
   --hl-w:#8fc3ff; --hl-num:#ff9d7a; --hl-sel:#ffd76b;
-  --hl-tag:#8fa6bd; --hl-artist:#ff92c2; --hl-char:#b9a4ff;
+  --hl-tag:#b7d0ea; --hl-artist:#ff92c2; --hl-char:#b9a4ff;
   --hl-copy:#e0b070; --hl-meta:#8c9aa8; --hl-qual:#6fd7d0;
 }
 
@@ -341,6 +341,14 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .cb .hl-copy{color:var(--hl-copy)}
 .cb .hl-meta{color:var(--hl-meta)}
 .cb .hl-qual{color:var(--hl-qual)}
+
+/* ---------- 悬停翻译气泡 ---------- */
+#hl-tip{
+  position:fixed; z-index:300; pointer-events:none; max-width:320px;
+  background:var(--menu-bg); border:1px solid var(--menu-bd); color:var(--fg);
+  border-radius:8px; padding:5px 10px; font-size:12px; line-height:1.5;
+  box-shadow:0 8px 22px var(--shadow);
+}
 
 /* ---------- LoRA 信息弹窗 ---------- */
 #modal-meta .sheet{width:min(560px,94vw); height:auto; max-height:min(720px,86vh)}

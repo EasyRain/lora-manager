@@ -205,9 +205,9 @@ function loadTags() {
     .then((txt) => {
       const m = new Map();
       txt.split('\n').forEach((line) => {
-        const i = line.indexOf('\t');
-        if (i < 0) return;
-        m.set(normTag(line.slice(i + 1)), line.slice(0, i));
+        const parts = line.split('\t');
+        if (parts.length < 2 || !parts[1]) return;
+        m.set(normTag(parts[1]), { c: parts[0], zh: (parts[2] || '').trim() });
       });
       TAGMAP = m;
       if (hlEnabled()) render();     // 词表到了再画一次，之前是纯文本
@@ -223,22 +223,22 @@ const QUALITY = new Set(['masterpiece', 'best_quality', 'good_quality', 'normal_
 
 const normTag = (s) => s.replace(/\\([()])/g, '$1').replace(/\s+/g, '_').trim().toLowerCase();
 
-/* 一段（逗号之间）是不是已知的 booru tag / @画师 */
-function segClass(raw) {
+/* 一段（逗号之间）是不是已知的 booru tag / @画师；返回 {cls, zh} */
+function segInfo(raw) {
   const core = raw.trim()
     .replace(/^[([{]+/, '').replace(/[)\]}{]+$/, '')
     .replace(/:\s*[\d.]+\s*$/, '').trim();
-  if (!core) return '';
-  if (core.startsWith('@')) return 'hl-artist';
-  const key = normTag(core);
-  if (QUALITY.has(key)) return 'hl-qual';
-  if (!TAGMAP) return '';
-  const cat = TAGMAP.get(key);
-  if (cat === '1') return 'hl-artist';
-  if (cat === '4') return 'hl-char';
-  if (cat === '3') return 'hl-copy';
-  if (cat === '5') return 'hl-meta';
-  return cat === undefined ? '' : 'hl-tag';
+  if (!core) return { cls: '', zh: '' };
+  const isAt = core.startsWith('@');
+  const key = normTag(isAt ? core.slice(1) : core);
+  const hit = TAGMAP ? TAGMAP.get(key) : null;
+  const zh = hit ? hit.zh : '';
+  if (isAt) return { cls: 'hl-artist', zh };
+  if (QUALITY.has(key)) return { cls: 'hl-qual', zh };
+  if (!hit) return { cls: '', zh: '' };
+  const cat = hit.c;
+  return { cls: cat === '1' ? 'hl-artist' : cat === '4' ? 'hl-char' : cat === '3' ? 'hl-copy'
+    : cat === '5' ? 'hl-meta' : 'hl-tag', zh };
 }
 
 function hlSegment(raw, trigRe, slots) {
@@ -253,8 +253,10 @@ function hlSegment(raw, trigRe, slots) {
     }
     s = s.replace(/\[([^\[\]]*?\|[^\[\]]*?)\]/g, '<span class="hl-sel">[$1]</span>');
   }
-  const cls = segClass(raw);
-  return cls ? '<span class="' + cls + '">' + s + '</span>' : s;
+  const info = segInfo(raw);
+  if (!info.cls) return s;
+  const zh = info.zh ? ' data-zh="' + esc(info.zh) + '"' : '';
+  return '<span class="' + info.cls + '"' + zh + '>' + s + '</span>';
 }
 
 function hlHTML(text, triggers) {
@@ -269,6 +271,44 @@ function hlHTML(text, triggers) {
   const out = text.split(/([,，])/).map((seg) =>
     (seg === ',' || seg === '，' || !seg.trim()) ? esc(seg) : hlSegment(seg, trigRe, slots)).join('');
   return out.replace(/\u0001(\d+)\u0002/g, (_, i) => '<span class="hl-trig">' + slots[+i] + '</span>');
+}
+
+/* 悬停显示中文翻译（词表里带 cn_name 的 tag） */
+function bindHlTip() {
+  const tip = $('#hl-tip');
+  if (!tip) return;
+  let raf = 0;
+  const show = (el, x, y) => {
+    tip.textContent = el.dataset.zh || '';
+    if (!tip.textContent) return;
+    tip.hidden = false;
+    const r = tip.getBoundingClientRect();
+    const left = Math.max(6, Math.min(x + 12, window.innerWidth - r.width - 8));
+    const top = y - r.height - 12 < 6 ? y + 18 : y - r.height - 12;
+    tip.style.left = left + 'px';
+    tip.style.top = top + 'px';
+  };
+  const hide = () => { tip.hidden = true; };
+  document.addEventListener('mouseover', (e) => {
+    const el = e.target.closest('[data-zh]');
+    if (!el || !tip.hidden && tip.dataset.for === (el.dataset.zh || '')) return;
+    if (!el) return;
+    tip.dataset.for = el.dataset.zh || '';
+    cancelAnimationFrame(raf);
+    raf = requestAnimationFrame(() => show(el, e.clientX, e.clientY));
+  });
+  document.addEventListener('mousemove', (e) => {
+    if (tip.hidden) return;
+    const el = e.target.closest('[data-zh]');
+    if (!el) { hide(); return; }
+    show(el, e.clientX, e.clientY);
+  });
+  document.addEventListener('mouseout', (e) => {
+    if (!e.target.closest('[data-zh]')) return;
+    if (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('[data-zh]')) return;
+    hide();
+  });
+  window.addEventListener('scroll', hide, true);
 }
 
 /* ---------------- LoRA 信息弹窗 ---------------- */
@@ -2688,6 +2728,7 @@ function bind() {
 
   bindDrag();
   bindMoveDrop();
+  bindHlTip();
   bindInputModal();
 
   $('#pv-close').addEventListener('click', closePreview);
