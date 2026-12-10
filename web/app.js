@@ -137,6 +137,7 @@ function normalize() {
 /* ---------------- 主题：跟随系统 / 亮色 / 暗色 ---------------- */
 const THEME_KEY = 'lora.theme';
 const THEME_ORDER = ['auto', 'light', 'dark'];
+const HILITE_KEY = 'lora.highlight';   // 提示词语法高亮开关（功能后续接入，先存偏好）
 const THEME_LABEL = () => ({ auto: t('🌗 跟随'), light: t('☀ 亮色'), dark: t('🌙 暗色') });
 const mql = window.matchMedia ? window.matchMedia('(prefers-color-scheme: light)') : null;
 
@@ -174,6 +175,8 @@ function syncSettingsUI() {
   if (lang) lang.value = LANG === 'en' ? 'en' : 'zh';
   const civ = $('#set-civ-site');
   if (civ) civ.value = preferRed() ? 'red' : 'com';
+  const hl = $('#set-highlight');
+  if (hl) hl.checked = (localStorage.getItem(HILITE_KEY) || '0') === '1';
 }
 
 function openSettings() {
@@ -377,9 +380,18 @@ async function deleteFolder(rel) {
 }
 
 /* ---------------- 查 Civitai 页面地址 ---------------- */
+// 同一个模型在 .com / .red 都有页面，这里只决定"点开时去哪个站点"
+function civPrefUrl(url) {
+  if (!url) return url;
+  const red = preferRed();
+  if (url.includes('//civitai.com/')) return red ? url.replace('//civitai.com/', '//civitai.red/') : url;
+  if (url.includes('//civitai.red/')) return red ? url : url.replace('//civitai.red/', '//civitai.com/');
+  return url;
+}
+
 function openUrl(url) {
   // 交给 WebView2 的 NewWindowRequested，会落到系统浏览器
-  window.open(url, '_blank');
+  window.open(civPrefUrl(url), '_blank');
 }
 
 async function openCivitai(rel, card) {
@@ -2655,6 +2667,10 @@ function bind() {
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !$('#modal-settings').hidden) { e.preventDefault(); closeSettings(); }
   });
+  $('#set-highlight').addEventListener('change', (e) => {
+    try { localStorage.setItem(HILITE_KEY, e.target.checked ? '1' : '0'); } catch { }
+    toast(e.target.checked ? t('已开启提示词高亮') : t('已关闭提示词高亮'));
+  });
   $('#set-civ-site').addEventListener('change', (e) => {
     const red = e.target.value === 'red';
     setPreferRed(red);
@@ -2723,9 +2739,17 @@ function bind() {
 
   $('#set-root-change').addEventListener('click', async () => {
     const cur = lib.root || tree.root;
-    const p = await askText(t('LoRA 根目录（改完会重新扫描）：'), cur);
-    if (!p || !p.trim() || p.trim() === cur) return;
-    lib.root = p.trim();
+    let picked = '';
+    try {
+      const r = await postJson('/api/pick-folder', {});
+      if (!r || r.cancelled) return;
+      picked = (r.path || '').trim();
+    } catch (e) {
+      // 老版本后端没有这个接口时退回手输
+      picked = ((await askText(t('LoRA 根目录（改完会重新扫描）：'), cur)) || '').trim();
+    }
+    if (!picked || picked === cur) return;
+    lib.root = picked;
     await save();
     try { await loadTree(); curDir = ''; render(); toast(t('根目录已切换')); }
     catch (e) { toast(e.message, true); }

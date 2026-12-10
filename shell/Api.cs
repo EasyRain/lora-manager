@@ -1,6 +1,7 @@
 using System.Net;
 using System.Runtime.InteropServices;
 using Microsoft.VisualBasic.FileIO;
+using System.Windows.Forms;
 using System.Net.Sockets;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -635,6 +636,31 @@ public static class Api
             {
                 return Results.Json(new { error = e.Message }, statusCode: 500);
             }
+        });
+
+        // 让用户用系统的文件夹选择框挑 LoRA 根目录（必须走 UI 线程：STA + 消息泵）
+        app.MapPost("/api/pick-folder", (HttpContext ctx) =>
+        {
+            try
+            {
+                var root = ReadRoot();
+                string picked = "";
+                var run = new Action(() =>
+                {
+                    using var dlg = new FolderBrowserDialog
+                    {
+                        UseDescriptionForTitle = true,
+                        Description = "选择 LoRA 根目录（ComfyUI 的 models\\loras）",
+                        ShowNewFolderButton = false,
+                    };
+                    try { if (!string.IsNullOrWhiteSpace(root) && Directory.Exists(root)) dlg.SelectedPath = root; } catch { }
+                    if (dlg.ShowDialog() == DialogResult.OK) picked = dlg.SelectedPath;
+                });
+                if (UiThread is not null) UiThread(run); else return Results.Json(new { ok = false, unavailable = true }, statusCode: 503);
+                if (string.IsNullOrWhiteSpace(picked)) return Results.Json(new { ok = false, cancelled = true });
+                return Results.Json(new { ok = true, path = picked });
+            }
+            catch (Exception e) { return Results.Json(new { error = e.Message }, statusCode: 500); }
         });
 
         app.MapGet("/api/tree", () =>

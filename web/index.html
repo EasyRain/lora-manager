@@ -150,15 +150,19 @@
           <option value="en">English</option>
         </select>
       </label>
+      <label class="row"><span data-i18n="提示词语法高亮">提示词语法高亮</span>
+        <input type="checkbox" id="set-highlight">
+      </label>
+      <p class="tip" data-i18n="给卡片里的提示词上色（权重、通配符、LoRA 标签等）。"></p>
 
       <div class="set-section" data-i18n="Civitai">Civitai</div>
-      <label class="row"><span data-i18n="匹配链接优先站点">匹配链接优先站点</span>
+      <label class="row"><span data-i18n="打开链接用哪个站点">打开链接用哪个站点</span>
         <select id="set-civ-site">
           <option value="red">civitai.red</option>
           <option value="com">civitai.com</option>
         </select>
       </label>
-      <p class="tip" data-i18n="只影响之后新匹配出来的链接；单张卡片仍可在右键里切到另一个域名。"></p>
+      <p class="tip" data-i18n="同一个模型在 .com 和 .red 都有页面；这里只决定点开时去哪个站点，匹配结果和已有链接都不改。"></p>
       <div class="set-row">
         <button class="btn" id="set-match"><span id="set-match-label" data-i18n="匹配 Civitai">匹配 Civitai</span></button>
         <button class="btn ghost" id="set-rematch" data-i18n="全部重新匹配">全部重新匹配</button>

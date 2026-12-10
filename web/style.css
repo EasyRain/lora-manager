@@ -302,6 +302,7 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .cd-input:focus{border-color:var(--accent)}
 .cd-body .row select:focus{border-color:var(--accent)}
 .tip{color:var(--dim2); font-size:12px; margin:2px 0 0}
+.cd-body .row input[type=checkbox]{accent-color:var(--accent); width:16px; height:16px; margin-left:auto}
 .cd-actions{padding:0 12px 12px}
 
 /* ---------- 设置面板 ---------- */
