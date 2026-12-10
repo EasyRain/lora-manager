@@ -187,7 +187,11 @@ function triggersOf(rel) {
     postJson('/api/lora-meta', { rel })
       .then((d) => {
         metaCache.set(rel, d || { triggers: [] });
-        if (hlEnabled() && (d?.triggers || []).length) render();
+        if (hlEnabled() && (d?.triggers || []).length) {
+          render();
+          renderEditorHl();
+          if (pvState && !$('#modal-preview').hidden) openPreview(pvState.cardId, pvState.childId);
+        }
       })
       .catch(() => metaCache.set(rel, { triggers: [] }))
       .finally(() => META_PENDING.delete(rel));
@@ -279,10 +283,11 @@ function hlHTML(text, triggers) {
 function bindHlTip() {
   const tip = $('#hl-tip');
   if (!tip) return;
-  let raf = 0;
-  const show = (el, x, y) => {
+  let raf = 0, hideTimer = 0;
+
+  const place = (el, x, y) => {
     tip.textContent = el.dataset.zh || '';
-    if (!tip.textContent) return;
+    if (!tip.textContent) { tip.hidden = true; return; }
     tip.hidden = false;
     const r = tip.getBoundingClientRect();
     const left = Math.max(6, Math.min(x + 12, window.innerWidth - r.width - 8));
@@ -290,60 +295,32 @@ function bindHlTip() {
     tip.style.left = left + 'px';
     tip.style.top = top + 'px';
   };
-  const hide = () => { tip.hidden = true; };
+  const hide = () => { clearTimeout(hideTimer); hideTimer = 0; tip.hidden = true; };
+  const hideSoon = () => {
+    if (hideTimer) return;
+    hideTimer = setTimeout(hide, 150);      // 跨过逗号/空格时不至于闪一下
+  };
+
   document.addEventListener('mouseover', (e) => {
     const el = e.target.closest('[data-zh]');
-    if (!el || !tip.hidden && tip.dataset.for === (el.dataset.zh || '')) return;
-    if (!el) return;
-    tip.dataset.for = el.dataset.zh || '';
+    if (!el) { hideSoon(); return; }
+    clearTimeout(hideTimer); hideTimer = 0;
     cancelAnimationFrame(raf);
-    raf = requestAnimationFrame(() => show(el, e.clientX, e.clientY));
+    raf = requestAnimationFrame(() => place(el, e.clientX, e.clientY));
   });
   document.addEventListener('mousemove', (e) => {
     if (tip.hidden) return;
     const el = e.target.closest('[data-zh]');
-    if (!el) { hide(); return; }
-    show(el, e.clientX, e.clientY);
+    if (!el) { hideSoon(); return; }
+    place(el, e.clientX, e.clientY);
   });
   document.addEventListener('mouseout', (e) => {
     if (!e.target.closest('[data-zh]')) return;
-    if (e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('[data-zh]')) return;
-    hide();
+    const to = e.relatedTarget;
+    if (to && to.closest && to.closest('[data-zh]')) return;
+    hideSoon();
   });
   window.addEventListener('scroll', hide, true);
-}
-
-/* 预览等富文本里就地染色：按文本节点替换，别去碰标签属性 */
-function hlDom(root, triggers) {
-  if (!hlEnabled() || !root) return;
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  const nodes = [];
-  while (walker.nextNode()) nodes.push(walker.currentNode);
-  for (const n of nodes) {
-    const txt = n.nodeValue;
-    if (!txt || !txt.trim()) continue;
-    if (!/[,，\[\]()<>_]/.test(txt)) continue;      // 不像提示词就不折腾
-    const html = hlHTML(txt, triggers);
-    if (html === esc(txt)) continue;
-    const tpl = document.createElement('template');
-    tpl.innerHTML = html;
-    n.parentNode.replaceChild(tpl.content, n);
-  }
-}
-
-/* 编辑框：textarea 字透明，底下一层 div 跟着内容上色 */
-function renderEditorHl() {
-  const ta = $('#ed-body');
-  const box = $('#ed-hl');
-  const wrap = ta && ta.closest('.ed-wrap');
-  if (!ta || !box || !wrap) return;
-  const on = hlEnabled();
-  wrap.classList.toggle('hl-on', on);
-  if (!on) return;
-  const card = editingChild && lib.cards.find((c) => c.id === editingChild.cardId);
-  const rel = card ? card.path : (editingChild && editingChild.path) || '';
-  box.innerHTML = hlHTML(ta.value || '', triggersOf(rel)) + '\n';
-  box.scrollTop = ta.scrollTop;
 }
 
 /* ---------------- LoRA 信息弹窗 ---------------- */

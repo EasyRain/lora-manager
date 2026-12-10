@@ -339,19 +339,19 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 #modal-settings .cd-actions{flex:0 0 auto; padding-top:10px; border-top:1px solid var(--line)}
 
 /* ---------- 提示词语法高亮 ---------- */
-.cb .hl-trig{color:var(--hl-trig); font-weight:600}
-.cb .hl-lora{color:var(--hl-lora)}
-.cb .hl-wild{color:var(--hl-wild)}
-.cb .hl-w{color:var(--hl-w)}
-.cb .hl-num{color:var(--hl-num)}
-.cb .hl-sel{color:var(--hl-sel)}
-.cb .hl-grp{color:var(--hl-w)}
-.cb .hl-tag{color:var(--hl-tag)}
-.cb .hl-artist{color:var(--hl-artist)}
-.cb .hl-char{color:var(--hl-char)}
-.cb .hl-copy{color:var(--hl-copy)}
-.cb .hl-meta{color:var(--hl-meta)}
-.cb .hl-qual{color:var(--hl-qual)}
+.hl-trig{color:var(--hl-trig); font-weight:600}
+.hl-lora{color:var(--hl-lora)}
+.hl-wild{color:var(--hl-wild)}
+.hl-w{color:var(--hl-w)}
+.hl-num{color:var(--hl-num)}
+.hl-sel{color:var(--hl-sel)}
+.hl-grp{color:var(--hl-w)}
+.hl-tag{color:var(--hl-tag)}
+.hl-artist{color:var(--hl-artist)}
+.hl-char{color:var(--hl-char)}
+.hl-copy{color:var(--hl-copy)}
+.hl-meta{color:var(--hl-meta)}
+.hl-qual{color:var(--hl-qual)}
 
 /* ---------- 悬停翻译气泡 ---------- */
 #hl-tip{
