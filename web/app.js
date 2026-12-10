@@ -3301,6 +3301,7 @@ function bind() {
       btn.dataset.before = '';
       btn.dataset.selpos = '';
       btn.textContent = '格式化';
+      renderEditorHl();          // 程序改 value 不会触发 input，得手动刷新高亮层
       toast(t('已撤销'));
       return;
     }
@@ -3324,6 +3325,7 @@ function bind() {
       ta.value = nv;
       ta.focus();
       ta.setSelectionRange(s0, s0 + res.text.length);
+      renderEditorHl();
     } else {
       if (res.text === ta.value) return toast(t('已经是规整的了'));
       btn.dataset.before = ta.value;
@@ -3331,6 +3333,7 @@ function bind() {
       btn.dataset.undo = '1';
       btn.textContent = '撤销';
       ta.value = res.text;
+      renderEditorHl();
     }
 
     const bits = [];
