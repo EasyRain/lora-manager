@@ -169,7 +169,7 @@ powershell -File publish.ps1 -Version 0.1.4
 
 | 参数 | 作用 |
 |---|---|
-| `-NotesFile notes.md` | 用自己的发布说明（默认用内置模板，记得改「更新」那段） |
+| `-NotesFile release-notes-x.y.z.md` | 用自己的发布说明（默认用内置模板，记得改「更新」那段）。这类文件被 `.gitignore` 忽略、不进仓库，发完可归档到 `docs/release-notes/` |
 | `-Draft` | 发草稿，先自己看一眼再公开 |
 | `-SkipBuild` | 复用 `release/` 里已有的 zip |
 | `-Repo owner/name` | 默认从 `git remote` 推断 |
