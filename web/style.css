@@ -305,6 +305,24 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .cd-body .row input[type=checkbox]{accent-color:var(--accent); width:16px; height:16px; margin-left:auto}
 .cd-actions{padding:0 12px 12px}
 
+/* ---------- 设置面板：窄一点 + 内容区滚动 ---------- */
+#modal-settings .sheet{width:min(520px, 94vw); height:auto; max-height:min(760px, 86vh)}
+#modal-settings .cd-body{
+  flex:1 1 auto; min-height:0; overflow-y:auto; overscroll-behavior:contain;
+  scrollbar-gutter:stable; padding-right:10px;
+}
+#modal-settings .cd-body::-webkit-scrollbar{width:10px}
+#modal-settings .cd-body::-webkit-scrollbar-track{background:transparent}
+#modal-settings .cd-body::-webkit-scrollbar-thumb{background:var(--line); border-radius:6px}
+#modal-settings .cd-body::-webkit-scrollbar-thumb:hover{background:var(--dim2)}
+/* 下拉框不再拉满整行 */
+#modal-settings .cd-body .row select{flex:0 0 auto; width:190px; max-width:45%; margin-left:auto}
+#modal-settings .cd-body .row .set-input{flex:1 1 auto}
+/* 复选框紧跟标题，中间不留大空档 */
+#modal-settings .cd-body .row.row-inline{justify-content:flex-start}
+#modal-settings .cd-body .row.row-inline input[type=checkbox]{margin-left:10px}
+#modal-settings .cd-actions{flex:0 0 auto; padding-top:10px; border-top:1px solid var(--line)}
+
 /* ---------- 设置面板 ---------- */
 .set-section{
   margin:10px 0 2px; padding-top:8px; border-top:1px solid var(--line);
