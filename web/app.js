@@ -1,3 +1,17 @@
+/* 前端异常写进 shell.log：白屏时至少有线索 */
+function reportErr(msg) {
+  try {
+    fetch('/api/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ msg: String(msg).slice(0, 3000) }) });
+  } catch { }
+}
+window.addEventListener('error', (e) => {
+  reportErr((e.message || 'error') + ' @ ' + (e.filename || '') + ':' + (e.lineno || 0) + '\n' + ((e.error && e.error.stack) || ''));
+});
+window.addEventListener('unhandledrejection', (e) => {
+  const r = e.reason;
+  reportErr('unhandledrejection: ' + ((r && (r.stack || r.message)) || r));
+});
+
 /* 提示词记事本 v4 —— 真目录 > 大卡片(LoRA) > 小卡片(提示词) · 无依赖 */
 'use strict';
 
@@ -321,6 +335,39 @@ function bindHlTip() {
     hideSoon();
   });
   window.addEventListener('scroll', hide, true);
+}
+
+/* 预览等富文本里就地染色：只替换文本节点，不碰已有标签 */
+function hlDom(root, triggers) {
+  if (!hlEnabled() || !root) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const n of nodes) {
+    const txt = n.nodeValue;
+    if (!txt || !txt.trim()) continue;
+    if (!/[,，\[\]()<>_]/.test(txt)) continue;
+    const html = hlHTML(txt, triggers);
+    if (html === esc(txt)) continue;
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    n.parentNode.replaceChild(tpl.content, n);
+  }
+}
+
+/* 编辑框：textarea 字透明，底下一层 div 跟着内容上色 */
+function renderEditorHl() {
+  const ta = $('#ed-body');
+  const box = $('#ed-hl');
+  const wrap = ta && ta.closest('.ed-wrap');
+  if (!ta || !box || !wrap) return;
+  const on = hlEnabled();
+  wrap.classList.toggle('hl-on', on);
+  if (!on) return;
+  const card = editingChild && lib.cards.find((c) => c.id === editingChild.cardId);
+  const rel = card ? card.path : (editingChild && editingChild.path) || '';
+  box.innerHTML = hlHTML(ta.value || '', triggersOf(rel)) + '\n';
+  box.scrollTop = ta.scrollTop;
 }
 
 /* ---------------- LoRA 信息弹窗 ---------------- */
