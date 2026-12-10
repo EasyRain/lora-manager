@@ -1923,7 +1923,7 @@ function md(src, triggers) {
   // 逐行染色：md 里的文本已经转义过，直接用 hlEscaped，避免二次转义
   const slots = [];
   const trigRe = (hlEnabled() && triggers && triggers.length) ? buildTrigRe(triggers) : null;
-  const paint = (x) => (trigRe && !/[*`~]/.test(x)) ? hlEscaped(x, trigRe, slots) : x;
+  const paint = (x) => (hlEnabled() && !/[*`~]/.test(x)) ? hlEscaped(x, trigRe, slots) : x;
   const inlineHl = (x) => inline(paint(x));
 
   const out = [];
