@@ -395,6 +395,22 @@ async function openMeta(rel) {
 function closeMeta() { $('#modal-meta').hidden = true; }
 
 /* ---------------- 设置面板 ---------------- */
+/* ---------------- 字号 / 界面缩放 ---------------- */
+function currentFontSize() { return (lib && lib.ui && lib.ui.fontScale) || 1; }
+function currentScale() { return (lib && lib.ui && lib.ui.scale) || 'auto'; }
+
+function applyUiFontSize(k) {
+  const v = Number(k) || 1;
+  if (v === 1) document.documentElement.style.removeProperty('--fs-k');
+  else document.documentElement.style.setProperty('--fs-k', String(v));
+}
+
+function applyUiScale(v) {
+  // 自动 = 不缩放，交给 WebView2 按显示器 DPI 渲染（文本仍是设备分辨率，不会糊）
+  const z = (!v || v === 'auto') ? 1 : Number(v) || 1;
+  document.documentElement.style.zoom = z === 1 ? '' : String(z);
+}
+
 /* ---------------- 界面字体 ---------------- */
 const FONT_STACK = '"Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",sans-serif';
 let FONTS_CACHE = null;
@@ -439,6 +455,8 @@ function persistUi() {
     civRed: preferRed(),
     highlight: hlEnabled(),
     font: currentFont(),
+    fontScale: currentFontSize(),
+    scale: currentScale(),
   };
   touch();
 }
@@ -461,6 +479,8 @@ function restoreUiFromLib() {
   if (typeof u.civRed === 'boolean' && u.civRed !== preferRed()) setPreferRed(u.civRed);
   if (typeof u.highlight === 'boolean') localStorage.setItem(HILITE_KEY, u.highlight ? '1' : '0');
   if (typeof u.font === 'string') applyUiFont(u.font);
+  if (u.fontScale != null) applyUiFontSize(u.fontScale);
+  if (u.scale) applyUiScale(u.scale);
   if (changed) render();
   syncSettingsUI();
 }
@@ -476,6 +496,10 @@ function syncSettingsUI() {
   if (hl) hl.checked = (localStorage.getItem(HILITE_KEY) || '0') === '1';
   const fs = $('#set-font');
   if (fs && fs.dataset.filled) fs.value = currentFont();
+  const fz = $('#set-fontsize');
+  if (fz) fz.value = String(currentFontSize());
+  const sc = $('#set-scale');
+  if (sc) sc.value = String(currentScale());
 }
 
 async function refreshTagsInfo() {
@@ -3023,6 +3047,19 @@ function bind() {
     toast(t('已复制 ') + list.length + t(' 个触发词'));
   });
 
+  $('#set-fontsize').addEventListener('change', (e) => {
+    lib.ui = lib.ui || {};
+    lib.ui.fontScale = Number(e.target.value) || 1;
+    applyUiFontSize(lib.ui.fontScale);
+    persistUi();
+    renderEditorHl();
+  });
+  $('#set-scale').addEventListener('change', (e) => {
+    lib.ui = lib.ui || {};
+    lib.ui.scale = e.target.value;
+    applyUiScale(lib.ui.scale);
+    persistUi();
+  });
   $('#set-font').addEventListener('change', (e) => {
     lib.ui = lib.ui || {};
     lib.ui.font = e.target.value || '';
