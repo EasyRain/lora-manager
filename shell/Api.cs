@@ -30,6 +30,7 @@ public static class Api
     /// <summary>更新过的 tag 词表（优先于随包内置的那份）</summary>
     public static string TagsCachePath => Path.Combine(DataDir, "tags.txt");
     public static string TagsBundledPath => Path.Combine(WebDir, "tags.txt");
+    static readonly SemaphoreSlim TagUpdateGate = new(1, 1);
     public const string TagDbUrl = "https://raw.githubusercontent.com/ffdkj/ffdkj-Danbooru_Tag-Chinese-English-Translation-Table/main/tag.sqlite";
 
     static readonly JsonSerializerOptions Pretty = new()
@@ -47,9 +48,27 @@ public static class Api
         return port;
     }
 
+    /// <summary>Win32 ERROR_SHARING_VIOLATION(32) / ERROR_LOCK_VIOLATION(33) 都算"正在被使用"</summary>
+    static bool IsBusy(Exception e)
+    {
+        var hr = e.HResult & 0xFFFF;
+        return hr == 32 || hr == 33
+            || (e.Message ?? "").Contains("being used by another process", StringComparison.OrdinalIgnoreCase)
+            || (e.Message ?? "").Contains("正在使用", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static void EnsureDirs()
     {
         Directory.CreateDirectory(ImgDir);
+        // 清掉上次更新词表残留的临时文件（进程被杀、或同时开了两个实例都可能留下）
+        try
+        {
+            foreach (var f in Directory.EnumerateFiles(DataDir, "tag.db.*.download"))
+                try { File.Delete(f); } catch { }
+            foreach (var f in Directory.EnumerateFiles(DataDir, "tags.txt.tmp.*"))
+                try { File.Delete(f); } catch { }
+        }
+        catch { }
         if (!File.Exists(LibPath))
             File.WriteAllText(LibPath, "{\n  \"version\": 2,\n  \"categories\": [],\n  \"folders\": [],\n  \"cards\": []\n}\n");
     }
@@ -675,8 +694,13 @@ public static class Api
         // 从上游仓库拉最新 tag.sqlite，转成本地三列格式
         app.MapPost("/api/tags/update", async () =>
         {
-            var tmp = Path.Combine(DataDir, "tag.db.download");
-            var outTmp = TagsCachePath + ".tmp";
+            if (!TagUpdateGate.Wait(0))
+                return Results.Json(new { error = "词表正在更新中，请稍候" }, statusCode: 409);
+            try
+            {
+            var uniq = Guid.NewGuid().ToString("N");
+            var tmp = Path.Combine(DataDir, $"tag.db.{uniq}.download");
+            var outTmp = TagsCachePath + ".tmp." + uniq;
             try
             {
                 using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
@@ -714,8 +738,19 @@ public static class Api
             {
                 try { File.Delete(tmp); } catch { }
                 try { File.Delete(outTmp); } catch { }
-                return Results.Json(new { error = e.Message }, statusCode: 500);
+                var msg = e switch
+                {
+                    UnauthorizedAccessException or IOException when IsBusy(e) =>
+                        "文件被占用，可能有另一个管理器实例正在更新词表（关掉多余窗口再试）",
+                    HttpRequestException => "下载失败：连不上 GitHub（" + e.Message + "）",
+                    TaskCanceledException => "下载超时，请检查网络后重试",
+                    _ => e.Message,
+                };
+                Log.Write("tags update failed: " + e.GetType().Name + " " + e.Message);
+                return Results.Json(new { error = msg }, statusCode: 500);
             }
+            }
+            finally { TagUpdateGate.Release(); }
         });
 
         // 读 safetensors 头部元数据：标题/底模/训练量 + 触发词（用于上色和展示）
