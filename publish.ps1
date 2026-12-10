@@ -19,7 +19,8 @@ param(
     [string]$Proxy = "http://127.0.0.1:7890",
     [switch]$Draft,
     [switch]$SkipBuild,
-    [switch]$NoProxy
+    [switch]$NoProxy,
+    [switch]$NoArchive
 )
 
 $ErrorActionPreference = "Stop"
@@ -145,3 +146,27 @@ Write-Host "  页面: $($rel.html_url)"
 Write-Host "  附件: $($asset.browser_download_url)"
 Write-Host "  大小: $($asset.size) 字节"
 Write-Host "  sha256: $sha"
+
+# ---------- 6. 归档发布说明 ----------
+# 根目录的 release-notes-*.md 已被 .gitignore 忽略（不进仓库），发完挪到 docs/release-notes/。
+if (-not $NoArchive -and $NotesFile -and (Test-Path $NotesFile)) {
+    $archDir = Join-Path $root "docs\release-notes"
+    $srcNote = (Resolve-Path $NotesFile).Path
+    $dstNote = Join-Path $archDir (Split-Path $srcNote -Leaf)
+    if ($srcNote -ne $dstNote) {
+        New-Item -ItemType Directory -Path $archDir -Force | Out-Null
+        Move-Item -LiteralPath $srcNote -Destination $dstNote -Force
+        Write-Host "`n>> 归档发布说明: $dstNote"
+        $relNote = "docs/release-notes/" + (Split-Path $dstNote -Leaf)
+        git -C $root add -- $relNote 2>$null
+        $staged = (git -C $root diff --cached --name-only)
+        if ($staged) {
+            git -C $root commit -q -m "归档发布说明 v$Version" -- $relNote
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host "   已提交（记得 git push）"
+            } else {
+                Write-Host "   文件已归档，但提交失败（git 身份没配？）——稍后手动 add/commit" -ForegroundColor Yellow
+            }
+        }
+    }
+}
