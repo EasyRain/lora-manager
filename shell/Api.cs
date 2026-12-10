@@ -2,6 +2,7 @@ using System.Net;
 using System.Runtime.InteropServices;
 using Microsoft.Data.Sqlite;
 using Microsoft.VisualBasic.FileIO;
+using System.Drawing.Text;
 using System.Windows.Forms;
 using System.Net.Sockets;
 using System.Text;
@@ -661,6 +662,40 @@ public static class Api
             {
                 return Results.Json(new { error = e.Message }, statusCode: 500);
             }
+        });
+
+        // 系统字体列表（设置里的字体选择）
+        app.MapGet("/api/fonts", () =>
+        {
+            try
+            {
+                var names = new List<string>();
+                using (var col = new InstalledFontCollection())
+                {
+                    foreach (var f in col.Families)
+                    {
+                        var n = f.Name;
+                        if (!string.IsNullOrWhiteSpace(n)) names.Add(n);
+                    }
+                }
+                names.Sort(StringComparer.CurrentCultureIgnoreCase);
+                return Results.Json(new { fonts = names });
+            }
+            catch (Exception e) { return Results.Json(new { error = e.Message }, statusCode: 500); }
+        });
+
+        // 前端异常上报（只在本地写 shell.log，方便排查白屏）
+        app.MapPost("/api/log", async (HttpContext ctx) =>
+        {
+            try
+            {
+                var body = await JsonNode.ParseAsync(ctx.Request.Body);
+                var msg = body?["msg"]?.GetValue<string>() ?? "";
+                if (msg.Length > 4000) msg = msg[..4000];
+                Log.Write("web: " + msg);
+            }
+            catch { }
+            return Results.Json(new { ok = true });
         });
 
         // ---- tag 词表：优先用更新过的，没有就用随包内置的 ----

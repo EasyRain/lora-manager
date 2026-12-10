@@ -58,7 +58,8 @@
 html,body{height:100%}
 body{
   margin:0; background:var(--bg); color:var(--fg);
-  font:14px/1.6 "Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",sans-serif;
+  font-size:14px; line-height:1.6;
+  font-family:var(--ui-font, "Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",sans-serif);
   display:flex; flex-direction:column; overflow:hidden;
 }
 button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit}

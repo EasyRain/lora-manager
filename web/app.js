@@ -395,6 +395,41 @@ async function openMeta(rel) {
 function closeMeta() { $('#modal-meta').hidden = true; }
 
 /* ---------------- 设置面板 ---------------- */
+/* ---------------- 界面字体 ---------------- */
+const FONT_STACK = '"Microsoft YaHei UI","Microsoft YaHei",system-ui,-apple-system,"Segoe UI",sans-serif';
+let FONTS_CACHE = null;
+
+function currentFont() { return (lib && lib.ui && lib.ui.font) || ''; }
+
+function applyUiFont(name) {
+  const f = (name || '').trim();
+  if (f) document.documentElement.style.setProperty('--ui-font', '"' + f.replace(/"/g, '') + '", ' + FONT_STACK);
+  else document.documentElement.style.removeProperty('--ui-font');
+}
+
+async function fillFontSelect() {
+  const sel = $('#set-font');
+  if (!sel) return;
+  if (!sel.dataset.filled) {
+    let fonts = [];
+    if (FONTS_CACHE) fonts = FONTS_CACHE;
+    else {
+      try {
+        fonts = (await (await fetch('/api/fonts')).json()).fonts || [];
+        FONTS_CACHE = fonts;
+      } catch { fonts = []; }
+    }
+    sel.innerHTML = '<option value="">' + t('默认') + '</option>'
+      + fonts.map((f) => `<option value="${esc(f)}">${esc(f)}</option>`).join('');
+    sel.dataset.filled = '1';
+  }
+  const cur = currentFont();
+  if (cur && ![...sel.options].some((o) => o.value === cur)) {
+    sel.insertAdjacentHTML('beforeend', `<option value="${esc(cur)}">${esc(cur)}</option>`);
+  }
+  sel.value = cur;
+}
+
 /* 界面偏好存进 library.json：WebView2 的 localStorage 是按端口隔离的，
    每次启动端口都变，所以只存 localStorage 等于每次重启都丢 */
 function persistUi() {
@@ -403,6 +438,7 @@ function persistUi() {
     lang: LANG,
     civRed: preferRed(),
     highlight: hlEnabled(),
+    font: currentFont(),
   };
   touch();
 }
@@ -424,6 +460,7 @@ function restoreUiFromLib() {
   }
   if (typeof u.civRed === 'boolean' && u.civRed !== preferRed()) setPreferRed(u.civRed);
   if (typeof u.highlight === 'boolean') localStorage.setItem(HILITE_KEY, u.highlight ? '1' : '0');
+  if (typeof u.font === 'string') applyUiFont(u.font);
   if (changed) render();
   syncSettingsUI();
 }
@@ -437,6 +474,8 @@ function syncSettingsUI() {
   if (civ) civ.value = preferRed() ? 'red' : 'com';
   const hl = $('#set-highlight');
   if (hl) hl.checked = (localStorage.getItem(HILITE_KEY) || '0') === '1';
+  const fs = $('#set-font');
+  if (fs && fs.dataset.filled) fs.value = currentFont();
 }
 
 async function refreshTagsInfo() {
@@ -473,6 +512,7 @@ async function updateTagsDb() {
 
 function openSettings() {
   syncSettingsUI();
+  fillFontSelect();
   refreshTagsInfo();
   $('#modal-settings').hidden = false;
 }
@@ -2983,6 +3023,13 @@ function bind() {
     toast(t('已复制 ') + list.length + t(' 个触发词'));
   });
 
+  $('#set-font').addEventListener('change', (e) => {
+    lib.ui = lib.ui || {};
+    lib.ui.font = e.target.value || '';
+    applyUiFont(lib.ui.font);
+    persistUi();
+    toast(lib.ui.font ? t('字体：') + lib.ui.font : t('字体：') + t('默认'));
+  });
   $('#set-tags-update').addEventListener('click', updateTagsDb);
   $('#btn-settings').addEventListener('click', openSettings);
   $('#set-close').addEventListener('click', closeSettings);
