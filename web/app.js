@@ -39,6 +39,7 @@ async function loadLib() {
   lib.files = d.files && typeof d.files === 'object' ? d.files : {};
   lib.civcache = d.civcache && typeof d.civcache === 'object' ? d.civcache : {};
   lib.root = d.root || '';
+  lib.ui = d.ui && typeof d.ui === 'object' ? d.ui : {};
   lib.version = d.version || 2;
   lib.savedAt = d.savedAt;
 }
@@ -63,7 +64,7 @@ async function save() {
     const r = await fetch('/api/library', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ version: 3, root: lib.root || tree.root || '', cards: lib.cards, hidden: lib.hidden, files: lib.files, civcache: lib.civcache }),
+      body: JSON.stringify({ version: 3, root: lib.root || tree.root || '', cards: lib.cards, hidden: lib.hidden, files: lib.files, civcache: lib.civcache, ui: lib.ui || {} }),
     });
     if (!r.ok) throw new Error(await r.text());
     const d = await r.json();
@@ -164,6 +165,7 @@ function cycleTheme() {
   const next = THEME_ORDER[(THEME_ORDER.indexOf(cur) + 1) % THEME_ORDER.length];
   localStorage.setItem(THEME_KEY, next);
   applyTheme(next);
+  persistUi();
   toast(t('主题：') + (next === 'auto' ? t('跟随系统') : next === 'light' ? t('亮色') : t('暗色')));
 }
 
@@ -311,6 +313,39 @@ function bindHlTip() {
   window.addEventListener('scroll', hide, true);
 }
 
+/* 预览等富文本里就地染色：按文本节点替换，别去碰标签属性 */
+function hlDom(root, triggers) {
+  if (!hlEnabled() || !root) return;
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const n of nodes) {
+    const txt = n.nodeValue;
+    if (!txt || !txt.trim()) continue;
+    if (!/[,，\[\]()<>_]/.test(txt)) continue;      // 不像提示词就不折腾
+    const html = hlHTML(txt, triggers);
+    if (html === esc(txt)) continue;
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    n.parentNode.replaceChild(tpl.content, n);
+  }
+}
+
+/* 编辑框：textarea 字透明，底下一层 div 跟着内容上色 */
+function renderEditorHl() {
+  const ta = $('#ed-body');
+  const box = $('#ed-hl');
+  const wrap = ta && ta.closest('.ed-wrap');
+  if (!ta || !box || !wrap) return;
+  const on = hlEnabled();
+  wrap.classList.toggle('hl-on', on);
+  if (!on) return;
+  const card = editingChild && lib.cards.find((c) => c.id === editingChild.cardId);
+  const rel = card ? card.path : (editingChild && editingChild.path) || '';
+  box.innerHTML = hlHTML(ta.value || '', triggersOf(rel)) + '\n';
+  box.scrollTop = ta.scrollTop;
+}
+
 /* ---------------- LoRA 信息弹窗 ---------------- */
 async function openMeta(rel) {
   if (!rel) return;
@@ -341,6 +376,39 @@ async function openMeta(rel) {
 function closeMeta() { $('#modal-meta').hidden = true; }
 
 /* ---------------- 设置面板 ---------------- */
+/* 界面偏好存进 library.json：WebView2 的 localStorage 是按端口隔离的，
+   每次启动端口都变，所以只存 localStorage 等于每次重启都丢 */
+function persistUi() {
+  lib.ui = {
+    theme: themeMode(),
+    lang: LANG,
+    civRed: preferRed(),
+    highlight: hlEnabled(),
+  };
+  touch();
+}
+
+function restoreUiFromLib() {
+  const u = lib && lib.ui;
+  if (!u) return;
+  let changed = false;
+  if (u.theme && THEME_ORDER.includes(u.theme) && u.theme !== themeMode()) {
+    localStorage.setItem(THEME_KEY, u.theme);
+    applyTheme(u.theme);
+    changed = true;
+  }
+  if (u.lang && u.lang !== LANG) {
+    setLang(u.lang);
+    applyStaticI18n();
+    applyTheme(themeMode());
+    changed = true;
+  }
+  if (typeof u.civRed === 'boolean' && u.civRed !== preferRed()) setPreferRed(u.civRed);
+  if (typeof u.highlight === 'boolean') localStorage.setItem(HILITE_KEY, u.highlight ? '1' : '0');
+  if (changed) render();
+  syncSettingsUI();
+}
+
 function syncSettingsUI() {
   const root = $('#set-root');
   if (root) root.value = lib.root || tree.root || '';
@@ -1941,6 +2009,7 @@ function openPreview(cardId, childId) {
   pvState = { cardId, childId, raw };
   $('#pv-title').textContent = title;
   $('#pv-body').innerHTML = html;
+  hlDom($('#pv-body'), triggersOf(card.path));
   $('#pv-body').scrollTop = 0;
   $('#modal-preview').hidden = false;
 }
@@ -1965,6 +2034,7 @@ function openChild(cardId, childId) {
   $('#ed-del').dataset.draft = '';
   $('#modal').hidden = false;
   updateSaveState();
+  renderEditorHl();
   setTimeout(() => (k ? $('#ed-body') : $('#ed-title')).focus(), 30);
 }
 
@@ -2485,6 +2555,7 @@ function claimFile(rel) {
   setThumbs([]);
   $('#ed-del').style.display = 'none';
   $('#modal').hidden = false;
+  renderEditorHl();
   setTimeout(() => $('#ed-body').focus(), 30);
 }
 
@@ -2854,7 +2925,9 @@ function bind() {
     applyStaticI18n();
     applyTheme(themeMode());      // 主题按钮文案也要跟着换语言
     syncSettingsUI();
+    persistUi();
     render();
+    renderEditorHl();
     refreshMatchTitle(false);     // 换了语言，tooltip 也要跟着换
   });
 
@@ -2897,12 +2970,14 @@ function bind() {
   });
   $('#set-highlight').addEventListener('change', (e) => {
     try { localStorage.setItem(HILITE_KEY, e.target.checked ? '1' : '0'); } catch { }
+    persistUi();
     render();
     toast(e.target.checked ? t('已开启提示词高亮') : t('已关闭提示词高亮'));
   });
   $('#set-civ-site').addEventListener('change', (e) => {
     const red = e.target.value === 'red';
     setPreferRed(red);
+    persistUi();
     toast(red ? t('以后新匹配的用 civitai.red（已有的不会自动改）')
               : t('以后新匹配的用 civitai.com（已有的不会自动改）'));
   });
@@ -3191,6 +3266,11 @@ function bind() {
 
   $('#ed-title').addEventListener('input', updateSaveState);
   $('#ed-body').addEventListener('input', updateSaveState);
+  $('#ed-body').addEventListener('input', renderEditorHl);
+  $('#ed-body').addEventListener('scroll', () => {
+    const box = $('#ed-hl');
+    if (box) box.scrollTop = $('#ed-body').scrollTop;
+  });
 
   $('#ed-imgs').addEventListener('click', (e) => {
     const b = e.target.closest('[data-rm-img]');
@@ -3283,6 +3363,7 @@ function bind() {
     document.body.innerHTML = '<div style="padding:40px;color:#e88">读取数据失败：' + esc(e.message) + '</div>';
     return;
   }
+  try { restoreUiFromLib(); } catch (e) { console.warn(e); }
   try { await loadTree(); }
   catch (e) {
     tree = { root: '', dirs: [], files: [] };
