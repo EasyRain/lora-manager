@@ -261,10 +261,10 @@ function segInfo(raw) {
     : cat === '5' ? 'hl-meta' : 'hl-tag', zh };
 }
 
-function hlSegment(raw, trigRe, slots) {
-  let s = esc(raw);
+function hlSegEscaped(seg, trigRe, slots) {
+  let s = seg;
   if (trigRe) s = s.replace(trigRe, (m) => { slots.push(m); return '\u0001' + (slots.length - 1) + '\u0002'; });
-  if (/[()\[\]<>_|:]/.test(raw)) {
+  if (/[()\[\]<>_|:]/.test(seg)) {
     s = s.replace(/&lt;lora:([^&]*?)&gt;/gi, '<span class="hl-lora">&lt;lora:$1&gt;</span>');
     s = s.replace(/__([\w\-\/]+)__/g, '<span class="hl-wild">__$1__</span>');
     for (let i = 0; i < 4; i++) {
@@ -273,27 +273,33 @@ function hlSegment(raw, trigRe, slots) {
     }
     s = s.replace(/\[([^\[\]]*?\|[^\[\]]*?)\]/g, '<span class="hl-sel">[$1]</span>');
   }
-  const info = segInfo(raw);
+  const info = segInfo(seg);
   if (!info.cls) return s;
   const zh = info.zh ? ' data-zh="' + esc(info.zh) + '"' : '';
   return '<span class="' + info.cls + '"' + zh + '>' + s + '</span>';
+}
+
+/* 输入是已经转义过的文本；触发词占位符由调用方最后统一还原 */
+function hlEscaped(escText, trigRe, slots) {
+  return escText.split(/([,，])/).map((seg) =>
+    (seg === ',' || seg === '，' || !seg.trim()) ? seg : hlSegEscaped(seg, trigRe, slots)).join('');
+}
+
+function buildTrigRe(triggers) {
+  const words = (triggers || []).filter(Boolean).sort((a, b) => b.length - a.length);
+  if (!words.length) return null;
+  return new RegExp('(?<![\\w-])(?:' + words.map((w) => reEsc(w)).join('|') + ')(?![\\w-])', 'gi');
 }
 
 function hlHTML(text, triggers) {
   if (!text) return '';
   if (!TAGMAP) loadTags();
   const slots = [];
-  let trigRe = null;
-  const words = (triggers || []).filter(Boolean).sort((a, b) => b.length - a.length);
-  if (words.length) {
-    trigRe = new RegExp('(?<![\\w-])(?:' + words.map((w) => reEsc(w)).join('|') + ')(?![\\w-])', 'gi');
-  }
-  const out = text.split(/([,，])/).map((seg) =>
-    (seg === ',' || seg === '，' || !seg.trim()) ? esc(seg) : hlSegment(seg, trigRe, slots)).join('');
+  const out = hlEscaped(esc(text), buildTrigRe(triggers), slots);
   return out.replace(/\u0001(\d+)\u0002/g, (_, i) => '<span class="hl-trig">' + slots[+i] + '</span>');
 }
 
-/* 悬停显示中文翻译（词表里带 cn_name 的 tag） */
+/* 悬停显示中文翻译（150ms 延迟隐藏，跨逗号不闪） */
 function bindHlTip() {
   const tip = $('#hl-tip');
   if (!tip) return;
@@ -312,7 +318,7 @@ function bindHlTip() {
   const hide = () => { clearTimeout(hideTimer); hideTimer = 0; tip.hidden = true; };
   const hideSoon = () => {
     if (hideTimer) return;
-    hideTimer = setTimeout(hide, 150);      // 跨过逗号/空格时不至于闪一下
+    hideTimer = setTimeout(hide, 150);
   };
 
   document.addEventListener('mouseover', (e) => {
@@ -335,24 +341,6 @@ function bindHlTip() {
     hideSoon();
   });
   window.addEventListener('scroll', hide, true);
-}
-
-/* 预览等富文本里就地染色：只替换文本节点，不碰已有标签 */
-function hlDom(root, triggers) {
-  if (!hlEnabled() || !root) return;
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-  const nodes = [];
-  while (walker.nextNode()) nodes.push(walker.currentNode);
-  for (const n of nodes) {
-    const txt = n.nodeValue;
-    if (!txt || !txt.trim()) continue;
-    if (!/[,，\[\]()<>_]/.test(txt)) continue;
-    const html = hlHTML(txt, triggers);
-    if (html === esc(txt)) continue;
-    const tpl = document.createElement('template');
-    tpl.innerHTML = html;
-    n.parentNode.replaceChild(tpl.content, n);
-  }
 }
 
 /* 编辑框：textarea 字透明，底下一层 div 跟着内容上色 */
@@ -1915,7 +1903,7 @@ function mergedText() {
 }
 
 /* ---------------- 迷你 markdown 渲染（够用就好，不引外部库） ---------------- */
-function md(src) {
+function md(src, triggers) {
   let t = String(src || '');
   t = t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -1924,6 +1912,12 @@ function md(src) {
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/~~([^~]+)~~/g, '<del>$1</del>')
     .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\*)/g, '$1<em>$2</em>');
+
+  // 逐行染色：md 里的文本已经转义过，直接用 hlEscaped，避免二次转义
+  const slots = [];
+  const trigRe = (hlEnabled() && triggers && triggers.length) ? buildTrigRe(triggers) : null;
+  const paint = (x) => (trigRe && !/[*`~]/.test(x)) ? hlEscaped(x, trigRe, slots) : x;
+  const inlineHl = (x) => inline(paint(x));
 
   const out = [];
   let list = null;
@@ -1938,7 +1932,7 @@ function md(src) {
       rows.forEach((r, i) => {
         const cells = r.replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
         const tag = i === 0 ? 'th' : 'td';
-        out.push('<tr>' + cells.map((c) => `<${tag}>${inline(c)}</${tag}>`).join('') + '</tr>');
+        out.push('<tr>' + cells.map((c) => `<${tag}>${inlineHl(c)}</${tag}>`).join('') + '</tr>');
       });
       out.push('</table>');
     }
@@ -1955,26 +1949,27 @@ function md(src) {
     if ((m = line.match(/^(#{1,6})\s+(.*)$/))) {
       closeList();
       const n2 = m[1].length;
-      out.push(`<h${n2}>${inline(m[2])}</h${n2}>`);
+      out.push(`<h${n2}>${inlineHl(m[2])}</h${n2}>`);
       return;
     }
     if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) { closeList(); out.push('<hr>'); return; }
     if ((m = line.match(/^\s*[-*+]\s+(.*)$/))) {
       if (list !== 'ul') { closeList(); out.push('<ul>'); list = 'ul'; }
-      out.push('<li>' + inline(m[1]) + '</li>');
+      out.push('<li>' + inlineHl(m[1]) + '</li>');
       return;
     }
     if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) {
       if (list !== 'ol') { closeList(); out.push('<ol>'); list = 'ol'; }
-      out.push('<li>' + inline(m[1]) + '</li>');
+      out.push('<li>' + inlineHl(m[1]) + '</li>');
       return;
     }
     closeList();
-    out.push('<p>' + inline(line) + '</p>');
+    out.push('<p>' + inlineHl(line) + '</p>');
   });
   closeList();
   flushTable();
-  return out.join('\n');
+  return out.join('\n').replace(/\u0001(\d+)\u0002/g,
+    (_, i) => '<span class="hl-trig">' + slots[+i] + '</span>');
 }
 
 /* ---------------- 提示词格式化 ---------------- */
@@ -2018,7 +2013,7 @@ function openPreview(cardId, childId) {
     if (!k) return;
     title = (card.title || '') + ' · ' + (k.title || t('正文'));
     raw = k.body || '';
-    html = imgsOf(k).map((u) => `<img class="pv-img" src="${esc(u)}" alt="">`).join('') + md(raw);
+    html = imgsOf(k).map((u) => `<img class="pv-img" src="${esc(u)}" alt="">`).join('') + md(raw, triggersOf(card.path));
   } else {
     const kids = card.children || [];
     title = card.title || t('(无标题)');
@@ -2026,14 +2021,13 @@ function openPreview(cardId, childId) {
     html = kids.length
       ? kids.map((k) => `<h3>${esc(k.title || t('正文'))}</h3>` +
           imgsOf(k).map((u) => `<img class="pv-img" src="${esc(u)}" alt="">`).join('') +
-          md(k.body || '')).join('<hr class="pv-sep">')
+          md(k.body || '', triggersOf(card.path))).join('<hr class="pv-sep">')
       : `<p class="pv-empty">${t('这张卡还没有提示词。')}</p>`;
   }
 
   pvState = { cardId, childId, raw };
   $('#pv-title').textContent = title;
   $('#pv-body').innerHTML = html;
-  hlDom($('#pv-body'), triggersOf(card.path));
   $('#pv-body').scrollTop = 0;
   $('#modal-preview').hidden = false;
 }
