@@ -221,7 +221,10 @@ function loadTags() {
   if (TAGMAP || TAG_LOADING) return;
   TAG_LOADING = true;
   fetch('/api/tags')
-    .then((r) => r.text())
+    .then((r) => {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.text();
+    })
     .then((txt) => {
       const m = new Map();
       txt.split('\n').forEach((line) => {
@@ -229,14 +232,18 @@ function loadTags() {
         if (parts.length < 2 || !parts[1]) return;
         m.set(normTag(parts[1]), { c: parts[0], zh: (parts[2] || '').trim() });
       });
+      if (!m.size) throw new Error('empty');
       TAGMAP = m;
-      if (hlEnabled()) render();     // 词表到了再画一次，之前是纯文本
+      if (hlEnabled()) render();
     })
-    .catch(() => { TAGMAP = new Map(); })
+    .catch((e) => {
+      TAGMAP = null;                 // 失败别记成空表，下次还能重试
+      reportErr('tags load failed: ' + (e && e.message));
+    })
     .finally(() => { TAG_LOADING = false; });
 }
 
-/* 质量词不在 booru 词表里，但提示词里常见，单独给一色 */
+/* 质量词不在 booru 词表里，但提示词里天天用，单独给一色 */
 const QUALITY = new Set(['masterpiece', 'best_quality', 'good_quality', 'normal_quality',
   'worst_quality', 'low_quality', 'bad_quality', 'high_quality', 'great_quality',
   'score_7', 'score_8', 'score_9', 'very_aesthetic', 'aesthetic']);
@@ -3382,6 +3389,7 @@ function bind() {
     return;
   }
   try { restoreUiFromLib(); } catch (e) { console.warn(e); }
+  loadTags();
   try { await loadTree(); }
   catch (e) {
     tree = { root: '', dirs: [], files: [] };
