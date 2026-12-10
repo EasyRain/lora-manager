@@ -638,6 +638,112 @@ public static class Api
             }
         });
 
+        // 读 safetensors 头部元数据：标题/底模/训练量 + 触发词（用于上色和展示）
+        app.MapPost("/api/lora-meta", async (HttpContext ctx) =>
+        {
+            var root = ReadRoot();
+            try
+            {
+                var body = await JsonNode.ParseAsync(ctx.Request.Body);
+                var rel = body?["rel"]?.GetValue<string>() ?? "";
+                if (string.IsNullOrWhiteSpace(rel)) return Results.Json(new { error = "缺 rel" }, statusCode: 400);
+                var full = SafeFull(root, rel);
+                if (full is null || !File.Exists(full)) return Results.Json(new { error = "文件不存在" }, statusCode: 404);
+
+                using var fs = File.OpenRead(full);
+                var lenBuf = new byte[8];
+                if (fs.Read(lenBuf, 0, 8) != 8) return Results.Json(new { error = "不是 safetensors" }, statusCode: 400);
+                var n = BitConverter.ToInt64(lenBuf, 0);
+                if (n <= 1 || n > 64L * 1024 * 1024) return Results.Json(new { error = "头部长度异常" }, statusCode: 400);
+                var buf = new byte[n];
+                var total = 0;
+                while (total < n)
+                {
+                    var got = fs.Read(buf, total, (int)(n - total));
+                    if (got <= 0) break;
+                    total += got;
+                }
+                var hdr = JsonNode.Parse(buf) as JsonObject;
+                var meta = hdr?["__metadata__"] as JsonObject;
+
+                string Str(string key) => meta?[key]?.GetValue<string>() ?? "";
+
+                var triggers = new List<string>();
+                void AddTriggers(string raw)
+                {
+                    foreach (var part in (raw ?? "").Split(new[] { ',', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var w = part.Trim();
+                        if (w.Length == 0 || w.Length > 60) continue;
+                        if (!triggers.Any(x => string.Equals(x, w, StringComparison.OrdinalIgnoreCase))) triggers.Add(w);
+                    }
+                }
+                AddTriggers(Str("modelspec.trigger_phrase"));
+                AddTriggers(Str("ss_trigger_words"));
+                AddTriggers(Str("trigger_words"));
+                AddTriggers(Str("activation_text"));
+
+                // 没有显式触发词时，用 kohya 的 ss_tag_frequency 取高频 tag
+                var tags = new List<object>();
+                var freq = Str("ss_tag_frequency");
+                if (freq.StartsWith("{"))
+                {
+                    try
+                    {
+                        var obj = JsonNode.Parse(freq) as JsonObject;
+                        var merge = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+                        foreach (var kv in obj ?? new JsonObject())
+                        {
+                            if (kv.Value is not JsonObject perDir) continue;
+                            foreach (var t2 in perDir)
+                            {
+                                long c = 0;
+                                try { c = t2.Value?.GetValue<long>() ?? 0; } catch { }
+                                merge.TryGetValue(t2.Key, out var old);
+                                merge[t2.Key] = old + c;
+                            }
+                        }
+                        var stop = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+                        {
+                            "1girl","1boy","solo","2girls","multiple girls","multiple boys","bad anatomy",
+                            "censored","uncensored","simple background","white background","looking at viewer"
+                        };
+                        foreach (var t2 in merge.OrderByDescending(x => x.Value))
+                        {
+                            if (stop.Contains(t2.Key)) continue;
+                            tags.Add(new { tag = t2.Key, count = t2.Value });
+                            if (tags.Count >= 15) break;
+                        }
+                    }
+                    catch { }
+                }
+                if (triggers.Count == 0)
+                    foreach (dynamic t3 in tags) AddTriggers((string)t3.tag);
+
+                long LongOf(string key)
+                {
+                    var v = Str(key);
+                    return long.TryParse(v.Split('.')[0], out var r) ? r : 0;
+                }
+
+                return Results.Json(new
+                {
+                    ok = true,
+                    title = Str("modelspec.title") is { Length: > 0 } t ? t : Str("ss_output_name"),
+                    baseModel = Str("ss_base_model_version") is { Length: > 0 } b ? b : Str("ss_sd_model_name"),
+                    images = LongOf("ss_num_train_images"),
+                    epochs = LongOf("ss_num_epochs"),
+                    steps = LongOf("ss_max_train_steps"),
+                    dim = LongOf("ss_network_dim"),
+                    alpha = LongOf("ss_network_alpha"),
+                    resolution = Str("ss_resolution"),
+                    triggers,
+                    tags,
+                });
+            }
+            catch (Exception e) { return Results.Json(new { error = e.Message }, statusCode: 500); }
+        });
+
         // 让用户用系统的文件夹选择框挑 LoRA 根目录（必须走 UI 线程：STA + 消息泵）
         app.MapPost("/api/pick-folder", (HttpContext ctx) =>
         {

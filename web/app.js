@@ -167,6 +167,85 @@ function cycleTheme() {
   toast(t('主题：') + (next === 'auto' ? t('跟随系统') : next === 'light' ? t('亮色') : t('暗色')));
 }
 
+/* ---------------- 提示词语法高亮 / LoRA 元数据 ---------------- */
+const metaCache = new Map();      // rel -> {triggers:[], title, ...}
+const META_PENDING = new Set();
+
+function hlEnabled() {
+  try { return (localStorage.getItem('lora.highlight') || '0') === '1'; } catch { return false; }
+}
+
+/* 卡片的触发词（来自 LoRA 元数据）：先返回缓存，没缓存就后台拉一次再重画 */
+function triggersOf(rel) {
+  if (!rel) return [];
+  const hit = metaCache.get(rel);
+  if (hit) return hit.triggers || [];
+  if (!META_PENDING.has(rel)) {
+    META_PENDING.add(rel);
+    postJson('/api/lora-meta', { rel })
+      .then((d) => {
+        metaCache.set(rel, d || { triggers: [] });
+        if (hlEnabled() && (d?.triggers || []).length) render();
+      })
+      .catch(() => metaCache.set(rel, { triggers: [] }))
+      .finally(() => META_PENDING.delete(rel));
+  }
+  return [];
+}
+
+const reEsc = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function hlHTML(text, triggers) {
+  if (!text) return '';
+  let s = esc(text);
+  const slots = [];
+  // 触发词先换成占位符：后面的语法替换不会碰到 span 属性里的字
+  const words = (triggers || []).filter(Boolean).sort((a, b) => b.length - a.length);
+  if (words.length) {
+    const alt = words.map((w) => reEsc(esc(w))).join('|');
+    const re = new RegExp('(?<![\\w-])(?:' + alt + ')(?![\\w-])', 'gi');
+    s = s.replace(re, (m) => { slots.push(m); return '\u0001' + (slots.length - 1) + '\u0002'; });
+  }
+  s = s.replace(/&lt;lora:([^&]*?)&gt;/gi, '<span class="hl-lora">&lt;lora:$1&gt;</span>');
+  s = s.replace(/__([\w\-\/]+)__/g, '<span class="hl-wild">__$1__</span>');
+  for (let i = 0; i < 4; i++) {
+    s = s.replace(/\(([^()]*?)\s*:\s*([\d.]+)\)/g,
+      '<span class="hl-w">(<span class="hl-grp">$1</span>:<span class="hl-num">$2</span>)</span>');
+  }
+  s = s.replace(/\[([^\[\]]*?\|[^\[\]]*?)\]/g, '<span class="hl-sel">[$1]</span>');
+  s = s.replace(/\u0001(\d+)\u0002/g, (_, i) => '<span class="hl-trig">' + slots[+i] + '</span>');
+  return s;
+}
+
+/* ---------------- LoRA 信息弹窗 ---------------- */
+async function openMeta(rel) {
+  if (!rel) return;
+  let d = null;
+  try { d = await postJson('/api/lora-meta', { rel }); }
+  catch (e) { return toast(e.message, true); }
+  metaCache.set(rel, d);
+  const rows = [];
+  const row = (k, v) => rows.push(`<div class="meta-row"><b>${esc(k)}</b><span>${esc(String(v))}</span></div>`);
+  row(t('文件'), rel);
+  if (d.title) row(t('标题'), d.title);
+  if (d.baseModel) row(t('底模'), d.baseModel);
+  const nums = [];
+  if (d.images) nums.push(d.images + t(' 张图'));
+  if (d.epochs) nums.push(d.epochs + t(' 轮'));
+  if (d.steps) nums.push(d.steps + t(' 步'));
+  if (nums.length) row(t('训练'), nums.join(' · '));
+  if (d.dim) row(t('维度'), d.dim + ' / α ' + (d.alpha || d.dim));
+  if (d.resolution) row(t('分辨率'), d.resolution);
+  const trig = d.triggers || [];
+  row(t('触发词'), trig.length ? t('点一下复制单个') : t('（元数据里没有）'));
+  if (trig.length) rows.push('<div class="chips">' + trig.map((w) => `<span class="chip" data-copy-word="${esc(w)}">${esc(w)}</span>`).join('') + '</div>');
+  $('#meta-body').innerHTML = rows.join('');
+  $('#meta-title').textContent = d.title || rel.split('/').pop();
+  $('#modal-meta').dataset.rel = rel;
+  $('#modal-meta').hidden = false;
+}
+function closeMeta() { $('#modal-meta').hidden = true; }
+
 /* ---------------- 设置面板 ---------------- */
 function syncSettingsUI() {
   const root = $('#set-root');
@@ -823,7 +902,7 @@ function childHTML(card, k) {
   return `<div class="child ${n >= 0 ? 'selected' : ''}" draggable="true" data-child="${esc(key)}">
     <div class="mid">
       ${head}
-      ${bodyTxt ? `<div class="cb">${esc(k.body || '')}</div>` : ''}
+      ${bodyTxt ? `<div class="cb">${hlEnabled() ? hlHTML(k.body || '', triggersOf(card.path)) : esc(k.body || '')}</div>` : ''}
       ${img}
     </div>
     <div class="acts">
@@ -2441,6 +2520,7 @@ function bind() {
         { label: t('复制全部提示词'), run: () => copyText(bodiesOf(c.id).join(', ')) },
         { sep: true },
         { label: t('移动到…'), run: () => { sel = [c.id]; renderSel(); openMove(); } },
+        { label: t('LoRA 信息…'), show: !!c.path, run: () => openMeta(c.path) },
         { label: t('重命名 LoRA 文件…'), show: !!c.path, run: () => renamePath(c.path) },
         { label: t('隐藏这个 LoRA'), show: !!c.path, run: () => hidePath(c.path) },
         { label: t('在资源管理器中显示'), show: !!c.path, run: () => revealPath(c.path) },
@@ -2468,6 +2548,7 @@ function bind() {
         { label: t('新建小卡片'), show: !isHidden(rel), run: () => claimFile(rel) },
         { label: t('新建大卡片'), show: !isHidden(rel), run: () => createEmptyCard(rel) },
         { sep: true, show: !isHidden(rel) },
+        { label: t('LoRA 信息…'), run: () => openMeta(rel) },
         { label: t('重命名 LoRA 文件…'), run: () => renamePath(rel) },
         { label: t('移动到…'), run: () => openMoveFile(rel) },
         { label: t('隐藏这个 LoRA'), show: !isHidden(rel), run: () => hidePath(rel) },
@@ -2658,6 +2739,24 @@ function bind() {
 
   $('#btn-undo').addEventListener('click', () => undoMove());
 
+  $('#meta-close').addEventListener('click', closeMeta);
+  $('#meta-done').addEventListener('click', closeMeta);
+  $('#modal-meta').addEventListener('click', (e) => { if (e.target === $('#modal-meta')) closeMeta(); });
+  $('#meta-body').addEventListener('click', (e) => {
+    const chip = e.target.closest('[data-copy-word]');
+    if (!chip) return;
+    copyText(chip.dataset.copyWord);
+    toast(t('已复制 ') + chip.dataset.copyWord);
+  });
+  $('#meta-copy').addEventListener('click', () => {
+    const rel = $('#modal-meta').dataset.rel || '';
+    const d = metaCache.get(rel);
+    const list = (d && d.triggers) || [];
+    if (!list.length) return toast(t('没有触发词可复制'), true);
+    copyText(list.join(', '));
+    toast(t('已复制 ') + list.length + t(' 个触发词'));
+  });
+
   $('#btn-settings').addEventListener('click', openSettings);
   $('#set-close').addEventListener('click', closeSettings);
   $('#set-done').addEventListener('click', closeSettings);
@@ -2669,6 +2768,7 @@ function bind() {
   });
   $('#set-highlight').addEventListener('change', (e) => {
     try { localStorage.setItem(HILITE_KEY, e.target.checked ? '1' : '0'); } catch { }
+    render();
     toast(e.target.checked ? t('已开启提示词高亮') : t('已关闭提示词高亮'));
   });
   $('#set-civ-site').addEventListener('change', (e) => {

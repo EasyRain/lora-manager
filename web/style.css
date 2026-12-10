@@ -23,6 +23,8 @@
   --sb:#3a3a44; --sb-hi:#4a4a56;
   --shadow:rgba(0,0,0,.55);
   --overlay:rgba(0,0,0,.55);
+  --hl-trig:#7ee0a3; --hl-lora:#c79bff; --hl-wild:#ffc46b;
+  --hl-w:#8fc3ff; --hl-num:#ff9d7a; --hl-sel:#ffd76b;
 }
 
 :root[data-theme="light"]{
@@ -322,6 +324,28 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 #modal-settings .cd-body .row.row-inline{justify-content:flex-start}
 #modal-settings .cd-body .row.row-inline input[type=checkbox]{margin-left:10px}
 #modal-settings .cd-actions{flex:0 0 auto; padding-top:10px; border-top:1px solid var(--line)}
+
+/* ---------- 提示词语法高亮 ---------- */
+.cb .hl-trig{color:var(--hl-trig); font-weight:600}
+.cb .hl-lora{color:var(--hl-lora)}
+.cb .hl-wild{color:var(--hl-wild)}
+.cb .hl-w{color:var(--hl-w)}
+.cb .hl-num{color:var(--hl-num)}
+.cb .hl-sel{color:var(--hl-sel)}
+.cb .hl-grp{color:var(--hl-w)}
+
+/* ---------- LoRA 信息弹窗 ---------- */
+#modal-meta .sheet{width:min(560px,94vw); height:auto; max-height:min(720px,86vh)}
+#modal-meta .cd-body{flex:1 1 auto; min-height:0; overflow-y:auto; scrollbar-gutter:stable}
+#modal-meta .meta-row{display:flex; gap:10px; font-size:13px; color:var(--dim)}
+#modal-meta .meta-row b{color:var(--fg2); font-weight:600; min-width:66px}
+#modal-meta .meta-row span{word-break:break-all}
+#modal-meta .chips{display:flex; flex-wrap:wrap; gap:6px}
+#modal-meta .chip{
+  font-size:12px; padding:3px 9px; border-radius:999px; cursor:pointer;
+  background:var(--panel2); border:1px solid var(--line); color:var(--hl-trig);
+}
+#modal-meta .chip:hover{border-color:var(--line-hi)}
 
 /* ---------- 设置面板 ---------- */
 .set-section{
