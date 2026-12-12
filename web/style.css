@@ -267,12 +267,19 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .ed-wrap{position:relative; flex:1 1 auto; margin:12px; display:flex; min-height:0}
 .ed-wrap .ed-body{margin:0; background:transparent; position:relative; z-index:1}
 .ed-wrap.hl-on .ed-body{color:transparent; -webkit-text-fill-color:transparent; caret-color:var(--fg)}
+/* 开了高亮就把 textarea 自己的滚动条藏掉：滚动条会占掉右边十几像素，
+   文本框的折行位置就和底下那层不一样了（滚轮照样能滚） */
+.ed-wrap.hl-on .ed-body{scrollbar-width:none}
+.ed-wrap.hl-on .ed-body::-webkit-scrollbar{width:0; height:0}
 .ed-hl{
   position:absolute; inset:0; padding:12px; overflow:hidden; white-space:pre-wrap;
   word-break:break-word; line-height:1.75; font-size:calc(13.5px * var(--fs-k, 1)); font-family:inherit;
   color:var(--fg); border:1px solid transparent; border-radius:9px; pointer-events:none; z-index:0;
 }
 .ed-wrap:not(.hl-on) .ed-hl{display:none}
+/* 高亮层必须和 textarea 逐字对齐：只允许改颜色，不许改字重/字距这些影响字宽的东西，
+   否则选区和光标会和看到的字错位（触发词原来是 bold，就踩了这个坑） */
+.ed-hl span{font-weight:inherit; font-style:inherit; letter-spacing:inherit; word-spacing:inherit; font-variant:inherit}
 .ed-foot{display:flex; gap:10px; padding:8px 12px 12px; align-items:flex-end}
 
 /* 编辑弹窗里的多图区：文字框下方，两列；没图时整块隐藏 */
