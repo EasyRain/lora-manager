@@ -661,8 +661,67 @@ async function postJson(url, body) {
   return d;
 }
 
+/* 文件或文件夹改名/移动后，把 lib 里所有引用旧路径的数据一并改到新路径。
+   前缀匹配忽略大小写（Windows 下只改大小写也算改名），返回替换的卡片数。 */
+function remapPaths(oldRel, newRel) {
+  oldRel = normRel(oldRel);
+  newRel = normRel(newRel);
+  if (!oldRel || !newRel || oldRel === newRel) return 0;
+  const lo = oldRel.toLowerCase();
+  const mapRel = (p) => {
+    const np = normRel(p);
+    if (!np) return null;
+    const lp = np.toLowerCase();
+    if (lp === lo) return newRel;
+    if (lp.startsWith(lo + '/')) return newRel + np.slice(oldRel.length);
+    return null;
+  };
+
+  let touched = 0;
+  lib.cards.forEach((c) => {
+    if (c.path) {
+      const np = mapRel(c.path);
+      if (np !== null && np !== c.path) { c.path = np; touched++; }
+    } else if (c.dir) {
+      const nd = mapRel(c.dir);
+      if (nd !== null) { c.dir = nd; touched++; }
+    }
+  });
+
+  if (lib.files) {
+    const nf = {};
+    Object.keys(lib.files).forEach((k) => {
+      const nk = mapRel(k) ?? normRel(k);
+      nf[nk] = lib.files[k];
+    });
+    lib.files = nf;
+  }
+
+  if (Array.isArray(lib.hidden)) {
+    lib.hidden = [...new Set(lib.hidden.map((p) => mapRel(p) ?? normRel(p)))];
+  }
+
+  if (lastMove) {
+    if (lastMove.kind === 'dir') {
+      lastMove.fromDir = mapRel(lastMove.fromDir) ?? lastMove.fromDir;
+    } else {
+      lastMove.from = mapRel(lastMove.from) ?? lastMove.from;
+      lastMove.to = mapRel(lastMove.to) ?? lastMove.to;
+    }
+  }
+
+  if (curDir && curDir !== HIDDEN) {
+    const nc = mapRel(curDir);
+    if (nc !== null && nc !== curDir) {
+      curDir = nc;
+      try { history.replaceState({ dir: curDir }, '', '?dir=' + encodeURIComponent(curDir)); } catch (_) {}
+    }
+  }
+  return touched;
+}
+
 async function renamePath(rel) {
-  const isDir = tree.dirs.some((d) => d.rel === rel);
+  const isDir = tree.dirs.some((d) => normRel(d.rel) === normRel(rel));
   const old = isDir ? nameOf(rel) : stemOf(rel);
   const name = await askText(isDir ? t('重命名文件夹：') : t('重命名 LoRA 文件（不含扩展名）：'), old);
   if (!name || !name.trim() || name.trim() === old) return;
@@ -670,14 +729,12 @@ async function renamePath(rel) {
     const d = await postJson('/api/rename', { from: rel, name: name.trim() });
     if (!isDir) {
       const c = cardByPath(rel);
-      if (c) {
-        c.path = d.to;
-        if (c.title === old) c.title = name.trim();
-      }
+      if (c && c.title === old) c.title = name.trim();
     }
-    if (curDir === rel) curDir = parentOf(d.to);
+    remapPaths(d.from || rel, d.to);
     await loadTree();
     touch();
+    save();                 // 路径映射立即落盘，别等 350ms 防抖
     render();
     toast(t('已改名'));
   } catch (e) {
@@ -1549,13 +1606,14 @@ function bindMoveDrop() {
         // 拖到自己身上，或拖进自己的子目录：前端直接忽略，不用惊动后端
         if (sameDir(key.rel, dir) || normRel(dir).startsWith(normRel(key.rel) + '/')) return;
         try {
-          await postJson('/api/move', { from: key.rel, to: dir });
+          const d = await postJson('/api/move', { from: key.rel, to: dir });
           lastMove = null;
-          if (curDir === key.rel) curDir = dir;
+          remapPaths(d.from || key.rel, d.to);
           await loadTree();
           touch();
+          save();
           render();
-          toast(t('已移动到 ') + dirLabel(dir));
+          toast(t('已移动到 ') + dirLabel(d.to || (dir ? dir + '/' + nameOf(key.rel) : nameOf(key.rel))));
         } catch (err) { toast(err.message, true); }
       } else {
         moveCardTo(key.id, dir);
@@ -2709,11 +2767,12 @@ async function doMove() {
     try {
       const d = await postJson('/api/move', { from: dirRel, to: folder });
       lastMove = null;
-      if (curDir === dirRel) curDir = folder;
+      remapPaths(d.from || dirRel, d.to);
       await loadTree();
       touch();
+      save();
       render();
-      toast(t('已移动到 ') + dirLabel(folder));
+      toast(t('已移动到 ') + dirLabel(d.to || folder));
     } catch (e) { toast(e.message, true); }
     return;
   }
