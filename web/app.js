@@ -2880,7 +2880,6 @@ let tagPageCat = '';                 // TAG 页当前分类筛选（'' = 全部�
 let tagPageItems = [];               // 当前页面结果（供点击按索引取回）
 let tagPrefsInit = false;
 let tpTimer = null, tpkTimer = null;
-let trayDragFrom = null;
 const tagPick = { s: 0, e: 0, active: 0, items: [], lastText: '' };
 
 function tagCatLabel(cat) { return t(TAG_CAT_KEY[cat] || '一般 tag'); }
@@ -3205,6 +3204,176 @@ function insertFromTagPick(row, keepOpen) {
   }
 }
 
+/* 词签拖动排序：与编辑器图片同款手感——源变淡、虚线空位插进流里、其它词签 FLIP 滑开、
+   悬停自己原位不出占位、靠近上下边缘自动滚动。支持多行折行。 */
+function bindTrayDrag() {
+  const box = $('#tp-chips');
+  if (!box || box.dataset.dragBound) return;
+  box.dataset.dragBound = '1';
+
+  let active = false, from = -1, at = -1, slot = null;
+  let slotW = 80, slotH = 28;
+  let raf = 0, autoDir = 0, lastX = 0, lastY = 0;
+
+  function makeSlot() {
+    const el = document.createElement('div');
+    el.className = 'tp-drop-slot';
+    el.style.width = slotW + 'px';
+    el.style.height = slotH + 'px';
+    return el;
+  }
+
+  function flipChips(mutate) {
+    const chips = [...box.querySelectorAll('.tp-chip')];
+    const first = new Map(chips.map((c) => { const r = c.getBoundingClientRect(); return [c, [r.left, r.top]]; }));
+    mutate();
+    for (const c of chips) {
+      const old = first.get(c);
+      if (!old || !c.isConnected) continue;
+      const r = c.getBoundingClientRect();
+      const dx = old[0] - r.left, dy = old[1] - r.top;
+      if (!Math.round(dx) && !Math.round(dy)) continue;
+      c.style.transition = 'none';
+      c.style.transform = `translate(${dx}px, ${dy}px)`;
+      void c.offsetWidth;
+      requestAnimationFrame(() => {
+        c.style.transition = 'transform .15s cubic-bezier(.2,.7,.3,1)';
+        c.style.transform = '';
+      });
+    }
+  }
+
+  /* 多行流式布局里的插入下标：按行的上下位置、行内左右中线比较 */
+  function calcInsertAt(x, y) {
+    const chips = box.querySelectorAll('.tp-chip');
+    for (let i = 0; i < chips.length; i++) {
+      const r = chips[i].getBoundingClientRect();
+      if (y < r.top) return i;
+      if (y <= r.bottom && x < r.left + r.width / 2) return i;
+    }
+    return chips.length;
+  }
+
+  function hideSlot() {
+    if (slot && slot.parentNode) {
+      const s = slot;
+      slot = null;
+      flipChips(() => { if (s.parentNode) s.parentNode.removeChild(s); });
+    } else {
+      slot = null;
+    }
+  }
+
+  function updatePosition(x, y) {
+    lastX = x; lastY = y;
+    if (!active) return;
+    let idx = calcInsertAt(x, y);
+    if (idx === from || idx === from + 1) {      // 落在自己身上，顺序不会变
+      at = -1;
+      hideSlot();
+      return;
+    }
+    at = idx;
+    const ref = box.querySelectorAll('.tp-chip')[idx] || null;
+    if (!slot) slot = makeSlot();
+    if (slot.parentNode === box && slot.nextSibling === ref) return;  // 位置没变
+    flipChips(() => box.insertBefore(slot, ref));
+  }
+
+  function stopAuto() {
+    autoDir = 0;
+    if (raf) cancelAnimationFrame(raf);
+    raf = 0;
+  }
+  function startAuto(dir) {
+    if (autoDir === dir && raf) return;
+    stopAuto();
+    autoDir = dir;
+    const step = () => {
+      if (!autoDir || !active || !box.isConnected) { stopAuto(); return; }
+      const before = box.scrollTop;
+      box.scrollTop += autoDir * 12;
+      if (box.scrollTop !== before) updatePosition(lastX, lastY);
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+  }
+
+  function cleanup() {
+    stopAuto();
+    active = false;
+    from = -1; at = -1;
+    if (slot && slot.parentNode) slot.parentNode.removeChild(slot);
+    slot = null;
+    box.querySelectorAll('.tp-chip.drag-src').forEach((c) => c.classList.remove('drag-src'));
+  }
+
+  box.addEventListener('dragstart', (e) => {
+    const chip = e.target.closest('.tp-chip');
+    if (!chip) { e.preventDefault(); return; }
+    const r = chip.getBoundingClientRect();
+    cleanup();
+    active = true;
+    from = Number(chip.dataset.ci);
+    at = -1;
+    chip.classList.add('drag-src');
+    slotW = Math.max(48, Math.round(r.width));
+    slotH = Math.round(r.height);
+    slot = makeSlot();
+    e.stopPropagation();
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/x-tag-idx', String(from)); } catch (_) {}
+      try { e.dataTransfer.setData('text/plain', ''); } catch (_) {}
+    }
+  });
+
+  box.addEventListener('dragover', (e) => {
+    if (!active) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) { try { e.dataTransfer.dropEffect = 'move'; } catch (_) {} }
+
+    const r = box.getBoundingClientRect();
+    const EDGE = 34;
+    if (e.clientY < r.top + EDGE && box.scrollTop > 0) startAuto(-1);
+    else if (e.clientY > r.bottom - EDGE && box.scrollTop + box.clientHeight < box.scrollHeight - 1) startAuto(1);
+    else stopAuto();
+
+    updatePosition(e.clientX, e.clientY);
+  });
+
+  box.addEventListener('dragleave', (e) => {
+    if (!active) return;
+    e.stopPropagation();
+    if (!box.contains(e.relatedTarget)) {
+      stopAuto();
+      at = -1;
+      hideSlot();
+    }
+  });
+
+  box.addEventListener('drop', (e) => {
+    if (!active) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const f = from, dest = at;
+    cleanup();
+    if (f >= 0 && dest >= 0 && tagTray[f]) {
+      let to = dest > f ? dest - 1 : dest;
+      if (to !== f) {
+        const [moved] = tagTray.splice(f, 1);
+        tagTray.splice(to, 0, moved);
+        renderTray();
+        return;
+      }
+    }
+    syncResultTrayMarks();
+  });
+
+  box.addEventListener('dragend', () => cleanup());
+}
+
 function bindTagSearchUI() {
   /* 独立页 */
   $('#tp-q').addEventListener('input', () => {
@@ -3269,61 +3438,14 @@ function bindTagSearchUI() {
     copyText(tagTray.map((x) => tagToPrompt(x.tag, x.cat)).join(tpSepValue()));
   });
 
-  /* 暂存区词签：移除 + 拖动排序（只用 text/plain，不会触发文件导入遮罩） */
+  /* 暂存区词签：点 ✕ 移除 + 图片同款拖动排序 */
   $('#tp-chips').addEventListener('click', (e) => {
     const b = e.target.closest('[data-rm]');
     if (!b) return;
     tagTray.splice(Number(b.dataset.rm), 1);
     renderTray();
   });
-  const clearChipMarks = () => {
-    trayDragFrom = null;
-    document.querySelectorAll('#tp-chips .tp-chip.dragging, #tp-chips .tp-chip.drop-before').forEach((el) => {
-      el.classList.remove('dragging', 'drop-before');
-    });
-  };
-  $('#tp-chips').addEventListener('dragstart', (e) => {
-    const chip = e.target.closest('.tp-chip');
-    if (!chip) { e.preventDefault(); return; }
-    trayDragFrom = Number(chip.dataset.ci);
-    chip.classList.add('dragging');
-    if (e.dataTransfer) {
-      e.dataTransfer.effectAllowed = 'move';
-      try { e.dataTransfer.setData('text/plain', 'tag-chip'); } catch (_) {}
-    }
-  });
-  $('#tp-chips').addEventListener('dragover', (e) => {
-    if (trayDragFrom === null) return;
-    e.preventDefault();
-    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-    document.querySelectorAll('#tp-chips .tp-chip.drop-before').forEach((el) => el.classList.remove('drop-before'));
-    const chip = e.target.closest('.tp-chip');
-    if (chip && Number(chip.dataset.ci) !== trayDragFrom) {
-      const r = chip.getBoundingClientRect();
-      if (e.clientX < r.left + r.width / 2) chip.classList.add('drop-before');
-    }
-  });
-  $('#tp-chips').addEventListener('drop', (e) => {
-    if (trayDragFrom === null) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const from = trayDragFrom;
-    const chip = e.target.closest('.tp-chip');
-    let to = tagTray.length;
-    if (chip) {
-      const r = chip.getBoundingClientRect();
-      const after = e.clientX >= r.left + r.width / 2;
-      to = Number(chip.dataset.ci) + (after ? 1 : 0);
-    }
-    if (from < to) to--;
-    if (from !== to && tagTray[from]) {
-      const [moved] = tagTray.splice(from, 1);
-      tagTray.splice(to, 0, moved);
-    }
-    clearChipMarks();
-    renderTray();
-  });
-  $('#tp-chips').addEventListener('dragend', clearChipMarks);
+  bindTrayDrag();
 
   /* 编辑器 Tab 呼出弹窗 + 弹窗内部键盘/鼠标 */
   $('#ed-tagpick').addEventListener('click', () => openTagPick());

@@ -728,14 +728,21 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
   display:inline-flex; align-items:center; gap:6px; max-width:100%;
   padding:3px 5px 3px 9px; border-radius:6px; cursor:grab; user-select:none;
   background:var(--panel2); border:1px solid var(--line-hi); font-size:12.5px;
+  will-change:transform;
 }
 .tp-chip:active{cursor:grabbing}
+.tp-chip.drag-src{opacity:.3}
+/* 词签预插入空位：与编辑器图片拖动同款的蓝色虚线框 */
+.tp-drop-slot{
+  flex:0 0 auto; box-sizing:border-box; pointer-events:none;
+  border:2px dashed var(--accent); border-radius:6px;
+  background:rgba(76,154,255,.12);
+}
 .tp-chip .ch-txt{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 .tp-chip .ch-zh{color:var(--dim2); font-size:11px; max-width:110px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 .tp-chip .ch-x{cursor:pointer; color:var(--dim); border:0; background:transparent; padding:0 3px; font-size:13px; line-height:1; border-radius:3px}
 .tp-chip .ch-x:hover{color:var(--danger); background:var(--hover3)}
-.tp-chip.dragging{opacity:.4}
-.tp-chip.drop-before{box-shadow:-3px 0 0 var(--accent)}
+
 .tp-preview{
   padding:0 14px 9px; font-size:12px; color:var(--dim); line-height:1.5;
   white-space:pre-wrap; word-break:break-word; max-height:3.1em; overflow-y:auto;
