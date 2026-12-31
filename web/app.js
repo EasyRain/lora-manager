@@ -3039,6 +3039,18 @@ function toggleTagInTray(row) {
 }
 
 /* ---------------- 编辑器 Tab 快速查询弹窗 ---------------- */
+/* 搜索框默认一行高，内容折行到两行/三行时自动长高向结果列表借空间（封顶 ~7 行后内部滚动） */
+function autoSizeTagPickInput() {
+  const ta = $('#tpk-q');
+  if (!ta || $('#modal-tags').hidden) return;
+  const maxH = 168;
+  const borderY = Math.max(2, ta.offsetHeight - ta.clientHeight);
+  ta.style.height = 'auto';
+  const contentH = ta.scrollHeight + borderY;
+  ta.style.height = Math.max(42, Math.min(maxH, contentH)) + 'px';
+  ta.style.overflowY = contentH > maxH + 1 ? 'auto' : 'hidden';
+}
+
 function openTagPick() {
   if ($('#modal').hidden) return;
   const ta = $('#ed-body');
@@ -3064,6 +3076,7 @@ function openTagPick() {
   $('#tpk-q').value = pre;
   $('#tpk-cat').value = '';
   $('#modal-tags').hidden = false;
+  autoSizeTagPickInput();
   renderTagPickList(true);
   loadTags().then(() => { if (!$('#modal-tags').hidden) renderTagPickList(false); });
   setTimeout(() => {
@@ -3071,6 +3084,7 @@ function openTagPick() {
     const q = $('#tpk-q');
     q.focus();
     q.select();
+    autoSizeTagPickInput();
   }, 20);
 }
 
@@ -3311,8 +3325,12 @@ function bindTagSearchUI() {
     if (e.target === $('#modal-tags')) closeTagPick(true);
   });
   $('#tpk-q').addEventListener('input', () => {
+    autoSizeTagPickInput();
     clearTimeout(tpkTimer);
     tpkTimer = setTimeout(() => renderTagPickList(true), 70);
+  });
+  window.addEventListener('resize', () => {
+    if (!$('#modal-tags').hidden) autoSizeTagPickInput();
   });
   $('#tpk-cat').addEventListener('change', () => renderTagPickList(true));
   $('#tpk-list').addEventListener('mousemove', (e) => {

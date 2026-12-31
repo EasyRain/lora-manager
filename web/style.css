@@ -754,6 +754,8 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .tagpick-modal{z-index:95; align-items:flex-start; padding-top:8vh}
 .tagpick-sheet{width:min(680px,92vw); height:min(560px,76vh)}
 .tagpick-body{flex:1 1 auto; min-height:0; display:flex; flex-direction:column; padding:12px 14px 6px; gap:8px}
+.tagpick-body .tp-ta{flex:0 0 auto; width:100%; display:block; resize:none; overflow-y:hidden; line-height:1.5; min-height:42px; max-height:168px; font-weight:400}
+.tagpick-meta{flex:0 0 auto}
 .tagpick-meta{font-size:12px; color:var(--dim); display:flex; gap:12px; flex-wrap:wrap}
 .tagpick-list{flex:1 1 auto; min-height:0; overflow-y:auto; border:1px solid var(--line); border-radius:8px; background:var(--bg)}
 .tpk-item{
@@ -766,5 +768,5 @@ button,input,select,textarea{font-family:inherit;font-size:inherit;color:inherit
 .tpk-item .tk-tag{font-weight:600; font-size:13.5px; flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 .tpk-item .tk-zh{font-size:12.5px; color:var(--fg2); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0}
 .tpk-item .tk-cat{margin-left:auto; font-size:11px; color:var(--dim2); flex:0 0 auto}
-.tagpick-foot{padding:8px 14px 10px}
+.tagpick-foot{flex:0 0 auto; padding:8px 14px 10px}
 .tagpick-foot .hint{white-space:normal}
