@@ -1229,7 +1229,7 @@ function renderTree() {
 
   const tagCnt = TAG_ROWS.length ? (TAG_ROWS.length >= 10000 ? (TAG_ROWS.length / 1000).toFixed(0) + 'k' : TAG_ROWS.length) : '';
   const tagFoot = `<div class="cat ${curDir === TAG_PAGE ? 'active' : ''}" data-dir="${TAG_PAGE}">
-       <span class="ic plain">🏷</span><span class="dname">${esc(t('TAG 检索'))}</span><span class="cnt">${tagCnt}</span>
+       <span class="ic plain">🔍</span><span class="dname">${esc(t('TAG 检索'))}</span><span class="cnt">${tagCnt}</span>
      </div>`;
   const foot = tagFoot + row(HIDDEN, '<span class="ic plain">🙈</span>', t('隐藏'), 0, lib.hidden.length);
 
@@ -1408,7 +1408,7 @@ function renderMain() {
     $('#scroller').hidden = true;
     $('#scroller-btns').hidden = true;
     const metaN = TAG_ROWS.length ? t('共 {n} 个词条', { n: TAG_ROWS.length.toLocaleString() }) : t('词表加载中…');
-    $('#crumb').innerHTML = `🏷 ${esc(t('TAG 检索'))} <span class="sep">·</span> ${esc(metaN)}`;
+    $('#crumb').innerHTML = `🔍 ${esc(t('TAG 检索'))} <span class="sep">·</span> ${esc(metaN)}`;
     renderTagPage();
     return;
   }
