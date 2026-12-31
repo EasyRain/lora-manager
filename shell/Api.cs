@@ -204,6 +204,29 @@ public static class Api
 
     static string UrlOf(string fileName) => "/images/" + Uri.EscapeDataString(fileName);
 
+    static bool IsPngBytes(byte[] b) => b.Length >= 4 && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47;
+    static bool IsGifBytes(byte[] b) => b.Length >= 3 && b[0] == (byte)'G' && b[1] == (byte)'I' && b[2] == (byte)'F';
+
+    /// <summary>图片统一存 PNG：已是 PNG 原样存、GIF 动图原样保留；JPG/BMP 等后端能解的兜底转成无损 RGBA PNG。
+    /// WebP 主要由前端 canvas 解码后传 PNG 上来（GDI+ 在部分机器上没有 WebP 解码器）。</summary>
+    static byte[] NormalizeImageBytes(byte[] input, out string outExt)
+    {
+        if (IsGifBytes(input)) { outExt = ".gif"; return input; }
+        if (IsPngBytes(input)) { outExt = ".png"; return input; }
+        using var ms = new MemoryStream(input);
+        using var src = System.Drawing.Image.FromStream(ms, true, true);
+        using var dst = new System.Drawing.Bitmap(src.Width, src.Height, System.Drawing.Imaging.PixelFormat.Format32bppArgb);
+        using (var g = System.Drawing.Graphics.FromImage(dst))
+        {
+            g.Clear(System.Drawing.Color.Transparent);
+            g.DrawImage(src, 0, 0, src.Width, src.Height);
+        }
+        using var outMs = new MemoryStream();
+        dst.Save(outMs, System.Drawing.Imaging.ImageFormat.Png);
+        outExt = ".png";
+        return outMs.ToArray();
+    }
+
     /// <summary>首次使用时把 data/images 里已有图片的哈希建进内存表。</summary>
     static void EnsureImgHash()
     {
@@ -488,15 +511,17 @@ public static class Api
             {
                 var name = ctx.Request.Query["name"].ToString();
                 if (string.IsNullOrWhiteSpace(name)) name = "image.png";
-                name = Path.GetFileName(name);
-                var ext = Path.GetExtension(name).ToLowerInvariant();
-                if (ext is not (".png" or ".jpg" or ".jpeg" or ".webp" or ".gif")) ext = ".png";
                 using var ms = new MemoryStream();
                 await ctx.Request.Body.CopyToAsync(ms);
                 if (ms.Length == 0 || ms.Length > 64L * 1024 * 1024)
                     return Results.Json(new { error = "bad size" }, statusCode: 400);
 
-                var bytes = ms.ToArray();
+                byte[] bytes;
+                string outExt;
+                try { bytes = NormalizeImageBytes(ms.ToArray(), out outExt); }
+                catch { return Results.Json(new { error = "图片解码失败，无法转为 PNG" }, statusCode: 400); }
+
+                // 按最终落盘字节算哈希：和 EnsureImgHash 从磁盘文件重建哈希表的口径一致
                 var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
 
                 EnsureImgHash();
@@ -508,7 +533,7 @@ public static class Api
                 // ② 都没有才落盘（删除走系统回收站，不再去翻回收站文件夹）
                 var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
                 var rnd = Random.Shared.Next(0x1000, 0x10000).ToString("x4");
-                var final = $"{stamp}-{rnd}{ext}";
+                var final = $"{stamp}-{rnd}{outExt}";
                 await File.WriteAllBytesAsync(Path.Combine(ImgDir, final), bytes);
                 _imgHash[hash] = final;
                 return Results.Json(new { name = final, url = UrlOf(final) });

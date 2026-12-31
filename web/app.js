@@ -2599,6 +2599,43 @@ function saveChild() {
   refreshMissing();
 }
 
+/* 上传前统一成 PNG：JPG/WebP 等静态图用浏览器解码画到 canvas 导出无损 PNG（WebP 在后端 GDI+ 未必能解）；
+   已是 PNG 的原样传不重复编码；GIF 动图保留原格式免得丢动画。 */
+async function fileToPngBlob(file) {
+  const rawName = (file && file.name) || 'paste.png';
+  const mime = ((file && file.type) || '').toLowerCase();
+  if (mime === 'image/gif' || /\.gif$/i.test(rawName)) return file;
+  const outName = rawName.replace(/\.[^.]+$/, '') + '.png';
+  if (mime === 'image/png' || /\.png$/i.test(rawName)) {
+    return new File([file], outName, { type: 'image/png' });
+  }
+  let src = null, tmpUrl = null;
+  try {
+    try {
+      src = await createImageBitmap(file);
+    } catch (_) {
+      tmpUrl = URL.createObjectURL(file);
+      src = await new Promise((res, rej) => {
+        const im = new Image();
+        im.onload = () => res(im);
+        im.onerror = () => rej(new Error('图片解码失败'));
+        im.src = tmpUrl;
+      });
+    }
+    const w = src.width || src.naturalWidth, h = src.height || src.naturalHeight;
+    if (!w || !h) throw new Error('empty image');
+    const canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = h;
+    canvas.getContext('2d').drawImage(src, 0, 0, w, h);
+    const blob = await new Promise((res) => canvas.toBlob(res, 'image/png'));
+    if (!blob) throw new Error('PNG 编码失败');
+    return new File([blob], outName, { type: 'image/png' });
+  } finally {
+    if (src && src.close) src.close();
+    if (tmpUrl) URL.revokeObjectURL(tmpUrl);
+  }
+}
+
 async function uploadImages(files, opts) {
   const list = Array.from(files || []).filter(Boolean);
   if (!list.length) return;
@@ -2607,11 +2644,14 @@ async function uploadImages(files, opts) {
   let added = 0, reused = 0, dup = 0;
   const fresh = [];
   for (const file of list) {
-    const name = file.name && file.name !== 'image.png' ? file.name : 'paste.png';
+    let payload = file;
+    try { payload = await fileToPngBlob(file); } catch (e) { console.warn('PNG 转换失败，改由后端兜底:', e); }
+    const rawName = (payload && payload.name) || (file.name || 'paste.png');
+    const name = rawName && rawName !== 'image.png' ? rawName : 'paste.png';
     const r = await fetch('/api/image?name=' + encodeURIComponent(name), {
       method: 'POST',
-      headers: { 'Content-Type': file.type || 'application/octet-stream' },
-      body: file,
+      headers: { 'Content-Type': payload.type || 'application/octet-stream' },
+      body: payload,
     });
     if (!r.ok) { toast('图片上传失败', true); continue; }
     const d = await r.json();
