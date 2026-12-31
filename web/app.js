@@ -519,6 +519,7 @@ function syncSettingsUI() {
   if (fz) fz.value = String(currentFontSize());
   const sc = $('#set-scale');
   if (sc) sc.value = String(currentScale());
+  syncTagFormatChecks();
 }
 
 async function refreshTagsInfo() {
@@ -957,22 +958,21 @@ function setMatchLabel(txt) {
 }
 
 /* 空闲时按钮上直接显示还有多少"未匹配" */
-/* 匹配按钮的悬停提示（Shift 时换成"全部重匹配"） */
-function refreshMatchTitle(shift) {
+/* 匹配按钮的悬停提示（全部重匹配用旁边的「全部重新匹配」按钮，不再用 Shift 切换） */
+function refreshMatchTitle() {
   const btn = $('#set-match');
   if (!btn) return;
   if (matchRun) { btn.title = t('正在匹配，再点一次可停止'); return; }
   const n = matchTargets().length;
-  const head = n ? t('给还没匹配过的 LoRA 查 Civitai 页面') + ' · ' + t('还剩 ') + n + t(' 个未匹配')
+  const next = n ? t('给还没匹配过的 LoRA 查 Civitai 页面') + ' · ' + t('还剩 ') + n + t(' 个未匹配')
                  : t('全部匹配过了');
-  const next = head + '\n' + (shift ? t('Shift+点击：清空缓存，全部重新匹配') : t('Shift+点击 = 全部重新匹配'));
   if (btn.title !== next) btn.title = next;   // 值没变就别重设，否则会把 tooltip 计时器重置掉
 }
 
 function updateMatchButton() {
   if (matchRun) return;
   setMatchLabel(t('匹配 Civitai'));
-  refreshMatchTitle(false);
+  refreshMatchTitle();
 }
 
 /* 清掉已有匹配结果，全部重新查（用于域名/信息变更后刷新） */
@@ -2887,6 +2887,20 @@ function tagCatLabel(cat) { return t(TAG_CAT_KEY[cat] || '一般 tag'); }
 function tagUnderscore() { return !!(lib && lib.ui && lib.ui.tagUnderscore); }
 function tagAt() { return !lib || !lib.ui || lib.ui.tagAt === undefined ? true : !!lib.ui.tagAt; }
 
+function syncTagFormatChecks() {
+  const us = tagUnderscore(), at = tagAt();
+  ['#tp-underscore', '#set-tag-underscore'].forEach((s) => { const el = $(s); if (el) el.checked = us; });
+  ['#tp-at', '#set-tag-at'].forEach((s) => { const el = $(s); if (el) el.checked = at; });
+}
+function setTagFormatPref(key, val) {
+  if (!lib.ui) lib.ui = {};
+  lib.ui[key] = !!val;
+  persistUi();
+  syncTagFormatChecks();
+  if (curDir === TAG_PAGE) renderTray();
+  if (!$('#modal-tags').hidden) renderTagPickList(false);
+}
+
 /* 转成实际写进提示词的形式：普通 tag 默认下划线换空格（质量分 score_* 除外）；画师默认带 @ */
 function tagToPrompt(tag, cat) {
   if (cat === '1') return (tagAt() ? '@' : '') + tag;
@@ -2958,8 +2972,7 @@ function renderTagPage(failed) {
       sepSel.value = lib.ui.tagSep;
     }
   }
-  $('#tp-underscore').checked = tagUnderscore();
-  $('#tp-at').checked = tagAt();
+  syncTagFormatChecks();
   renderTagCats();
 
   const res = $('#tp-results');
@@ -3229,16 +3242,16 @@ function bindTagSearchUI() {
     if (r) copyText(tagToPrompt(r.tag, r.cat));
   });
   $('#tp-underscore').addEventListener('change', (e) => {
-    if (!lib.ui) lib.ui = {};
-    lib.ui.tagUnderscore = e.target.checked;
-    persistUi();
-    renderTray();
+    setTagFormatPref('tagUnderscore', e.target.checked);
   });
   $('#tp-at').addEventListener('change', (e) => {
-    if (!lib.ui) lib.ui = {};
-    lib.ui.tagAt = e.target.checked;
-    persistUi();
-    renderTray();
+    setTagFormatPref('tagAt', e.target.checked);
+  });
+  $('#set-tag-underscore').addEventListener('change', (e) => {
+    setTagFormatPref('tagUnderscore', e.target.checked);
+  });
+  $('#set-tag-at').addEventListener('change', (e) => {
+    setTagFormatPref('tagAt', e.target.checked);
   });
   $('#tp-sep').addEventListener('change', () => {
     if (!lib.ui) lib.ui = {};
@@ -3662,7 +3675,7 @@ function bind() {
     persistUi();
     render();
     renderEditorHl();
-    refreshMatchTitle(false);     // 换了语言，tooltip 也要跟着换
+    refreshMatchTitle();     // 换了语言，tooltip 也要跟着换
   });
 
   if (mql) {
@@ -3788,12 +3801,6 @@ function bind() {
 
   $('#set-match').addEventListener('click', () => matchAll());
   $('#set-rematch').addEventListener('click', () => rematchEverything());
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Shift' && !matchRun) { setMatchLabel(t('全部重新匹配')); refreshMatchTitle(true); }
-  });
-  document.addEventListener('keyup', (e) => {
-    if (e.key === 'Shift' && !matchRun) updateMatchButton();
-  });
 
   $('#set-root-change').addEventListener('click', async () => {
     const cur = lib.root || tree.root;
