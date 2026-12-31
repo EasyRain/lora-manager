@@ -1,4 +1,4 @@
-﻿# 一条命令发版：编译打包 -> 建 Release -> 上传附件
+# 一条命令发版：编译打包 -> 建 Release -> 上传附件
 #
 # 用法:
 #   $env:GH_TOKEN = "ghp_xxx"        # 需要 repo 权限
@@ -158,15 +158,23 @@ if (-not $NoArchive -and $NotesFile -and (Test-Path $NotesFile)) {
         Move-Item -LiteralPath $srcNote -Destination $dstNote -Force
         Write-Host "`n>> 归档发布说明: $dstNote"
         $relNote = "docs/release-notes/" + (Split-Path $dstNote -Leaf)
-        git -C $root add -- $relNote 2>$null
-        $staged = (git -C $root diff --cached --name-only)
-        if ($staged) {
-            git -C $root commit -q -m "归档发布说明 v$Version" -- $relNote
-            if ($LASTEXITCODE -eq 0) {
-                Write-Host "   已提交（记得 git push）"
-            } else {
-                Write-Host "   文件已归档，但提交失败（git 身份没配？）——稍后手动 add/commit" -ForegroundColor Yellow
+        # PowerShell 5.1 在 $ErrorActionPreference='Stop' 下会把 git 写到 stderr 的 hint/warning 当 NativeCommandError 抛掉，
+        # 导致 add 已成功却中断在 commit 前。git 这几步临时降回 Continue，用退出码判断成败。
+        $prevEAP = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            git -C $root add -- $relNote 2>$null
+            $staged = (git -C $root diff --cached --name-only 2>$null)
+            if ($staged) {
+                git -C $root commit -q -m "归档发布说明 v$Version" -- $relNote 2>$null
+                if ($LASTEXITCODE -eq 0) {
+                    Write-Host "   已提交（记得 git push）"
+                } else {
+                    Write-Host "   文件已归档，但提交失败（git 身份没配？）——稍后手动 add/commit" -ForegroundColor Yellow
+                }
             }
+        } finally {
+            $ErrorActionPreference = $prevEAP
         }
     }
 }
