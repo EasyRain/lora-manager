@@ -34,6 +34,34 @@
       <button class="sbtn" id="btn-top" data-i18n-title="回到顶部" title="回到顶部">↑</button>
       <button class="sbtn" id="btn-bottom" data-i18n-title="滚到底部" title="滚到底部">↓</button>
     </div>
+    <div class="tagpage" id="tagpage" hidden>
+      <div class="tp-top">
+        <div class="tp-searchrow">
+          <input id="tp-q" class="tp-input" type="text" autocomplete="off"
+                 data-i18n-ph="搜索 tag：中文（如 长发）或英文（long hair）…">
+        </div>
+        <div class="tp-cats" id="tp-cats"></div>
+        <div class="tp-meta" id="tp-meta"></div>
+      </div>
+      <div class="tp-results" id="tp-results"></div>
+      <div class="tp-tray">
+        <div class="tp-tray-head">
+          <span class="tp-tray-title"><span data-i18n="已选 tag">已选 tag</span> <b id="tp-tray-n">0</b></span>
+          <span class="tp-hint" data-i18n="点上面词条加入/移除 · 下面词签拖动排序">点上面词条加入/移除 · 下面词签拖动排序</span>
+          <label class="tp-opt" data-i18n-title="勾选后保留 tag 里的下划线，否则换成空格"><input type="checkbox" id="tp-underscore"> <span data-i18n="下划线">下划线</span></label>
+          <label class="tp-opt" data-i18n-title="画师 tag 前加 @ 前缀"><input type="checkbox" id="tp-at"> <span data-i18n="画师 @">画师 @</span></label>
+          <select id="tp-sep" class="tp-sep-sel" data-i18n-title="复制时的分隔符">
+            <option value=", " data-i18n="逗号 + 空格">逗号 + 空格</option>
+            <option value="\n" data-i18n="换行">换行</option>
+          </select>
+          <span class="grow"></span>
+          <button class="btn ghost" id="tp-clear" data-i18n="清空">清空</button>
+          <button class="btn primary" id="tp-copy" data-i18n="一键复制">一键复制</button>
+        </div>
+        <div class="tp-chips" id="tp-chips"></div>
+        <div class="tp-preview" id="tp-preview"></div>
+      </div>
+    </div>
   </section>
 </main>
 
@@ -94,8 +122,9 @@
         <button class="btn ghost" id="ed-img" data-i18n="选图">选图</button>
         <button class="btn ghost" id="ed-copy" data-i18n="复制正文">复制正文</button>
         <button class="btn ghost" id="ed-format" data-i18n="格式化">格式化</button>
+        <button class="btn ghost" id="ed-tagpick" data-i18n-title="打开 tag 查询（快捷键 Tab）" data-i18n="Tag 查询">Tag 查询</button>
         <span class="grow"></span>
-        <span class="hint" data-i18n="回车换行 · Shift+回车保存 · Esc 关闭"></span>
+        <span class="hint" data-i18n="Tab 查 tag · 回车换行 · Shift+回车保存"></span>
         <button class="btn danger" id="ed-del" data-i18n="删除">删除</button>
         <button class="btn primary" id="ed-save" data-i18n="保存">保存</button>
       </div>
@@ -252,6 +281,33 @@
       <span class="grow"></span>
       <button class="btn ghost" id="pv-copy" data-i18n="复制原文">复制原文</button>
       <button class="btn primary" id="pv-edit" data-i18n="编辑">编辑</button>
+    </div>
+  </div>
+</div>
+
+<!-- 编辑器内的 tag 快速查询弹窗（Tab 呼出；z-index 低于 toast 免得挡住提示） -->
+<div class="modal tagpick-modal" id="modal-tags" hidden>
+  <div class="sheet tagpick-sheet" role="dialog" aria-modal="true">
+    <div class="sheet-head">
+      <span class="tagpick-title" data-i18n="tag 查询">tag 查询</span>
+      <select id="tpk-cat" class="tp-cat">
+        <option value="" data-i18n="全部分类">全部分类</option>
+        <option value="0" data-i18n="一般 tag">一般 tag</option>
+        <option value="1" data-i18n="画师">画师</option>
+        <option value="4" data-i18n="角色">角色</option>
+        <option value="3" data-i18n="版权">版权</option>
+        <option value="5" data-i18n="元数据">元数据</option>
+      </select>
+      <button class="icon" id="tpk-close" data-i18n-title="关闭 (Esc)">✕</button>
+    </div>
+    <div class="tagpick-body">
+      <input id="tpk-q" class="tp-input" type="text" autocomplete="off"
+             data-i18n-ph="中文或英文关键词…（↑↓ 选择，Enter 填入）">
+      <div class="tagpick-meta" id="tpk-meta"></div>
+      <div class="tagpick-list" id="tpk-list"></div>
+    </div>
+    <div class="ed-actions tagpick-foot">
+      <span class="hint" data-i18n="Enter/单击 填入并关闭 · Tab/Shift+单击 连续填入 · Esc 返回">Enter/单击 填入并关闭 · Tab/Shift+单击 连续填入 · Esc 返回</span>
     </div>
   </div>
 </div>

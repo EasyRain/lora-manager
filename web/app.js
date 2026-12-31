@@ -20,6 +20,8 @@ const esc = (s) => String(s == null ? '' : s).replace(/[&<>"]/g, (c) => ({ '&': 
 const uid = (p) => p + Math.random().toString(36).slice(2, 9);
 
 const HIDDEN = '__hidden__';
+const TAG_PAGE = '__tags__';         // 左栏「TAG 检索」独立页在 curDir 里的特殊值（同 HIDDEN 的用法）
+let lastCardDir = '';               // 去 TAG 检索页之前所在的文件夹，拖文件/新建卡默认落回这里
 
 let lib = { version: 3, root: '', cards: [], hidden: [], files: {}, civcache: {} };
 let tree = { root: '', dirs: [], files: [] };
@@ -216,31 +218,45 @@ function triggersOf(rel) {
 const reEsc = (w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /* danbooru 词表：cat 0 一般 / 1 画师 / 3 版权 / 4 角色 / 5 元数据 */
-let TAGMAP = null, TAG_LOADING = false;
-function loadTags() {
-  if (TAGMAP || TAG_LOADING) return;
+let TAGMAP = null, TAG_LOADING = false, TAG_ROWS = [], TAG_LOAD_PROMISE = null;
+function loadTags(force) {
+  if (!force && TAGMAP && TAG_ROWS.length) return Promise.resolve(TAG_ROWS);
+  if (!force && TAG_LOAD_PROMISE) return TAG_LOAD_PROMISE;
   TAG_LOADING = true;
-  fetch('/api/tags')
+  TAG_LOAD_PROMISE = fetch('/api/tags')
     .then((r) => {
       if (!r.ok) throw new Error('HTTP ' + r.status);
       return r.text();
     })
     .then((txt) => {
       const m = new Map();
+      const rows = [];
       txt.split('\n').forEach((line) => {
         const parts = line.split('\t');
         if (parts.length < 2 || !parts[1]) return;
-        m.set(normTag(parts[1]), { c: parts[0], zh: (parts[2] || '').trim() });
+        const key = normTag(parts[1]);
+        const zh = (parts[2] || '').trim();
+        m.set(key, { c: parts[0], zh });
+        rows.push({ tag: parts[1], key, nkey: key.replace(/_/g, ''), zh, cat: parts[0] });
       });
       if (!m.size) throw new Error('empty');
+      qualityTagRows().forEach((qr) => { if (!m.has(qr.key)) rows.push(qr); });
       TAGMAP = m;
-      if (hlEnabled()) render();
+      TAG_ROWS = rows;
+      if (hlEnabled()) render();     // 高亮那边要上色；render 内部若当前在 TAG 页也会顺带刷页面
+      refreshTagSearchViews(false);
+      return rows;
     })
     .catch((e) => {
       TAGMAP = null;                 // 失败别记成空表，下次还能重试
+      TAG_ROWS = [];
+      TAG_LOAD_PROMISE = null;
       reportErr('tags load failed: ' + (e && e.message));
+      refreshTagSearchViews(true);
+      return [];                     // 吞掉拒绝，boot 里直接调也不会变 unhandledrejection
     })
-    .finally(() => { TAG_LOADING = false; });
+    .finally(() => { TAG_LOADING = false; if (TAG_LOAD_PROMISE && TAGMAP) TAG_LOAD_PROMISE = null; });
+  return TAG_LOAD_PROMISE;
 }
 
 /* 质量词不在 booru 词表里，但提示词里天天用，单独给一色 */
@@ -457,6 +473,9 @@ function persistUi() {
     font: currentFont(),
     fontScale: currentFontSize(),
     scale: currentScale(),
+    tagUnderscore: tagUnderscore(),
+    tagAt: tagAt(),
+    tagSep: ($('#tp-sep') && $('#tp-sep').value) || ', ',
   };
   touch();
 }
@@ -522,8 +541,7 @@ async function updateTagsDb() {
   btn.textContent = t('更新中…');
   try {
     const d = await postJson('/api/tags/update', {});
-    TAGMAP = null;
-    loadTags();
+    loadTags(true);
     await refreshTagsInfo();
     toast(t('词表已更新：') + (d.rows || 0).toLocaleString() + t(' 条'));
   } catch (e) {
@@ -603,6 +621,10 @@ function countsText(dir) {
 }
 
 function dirLabel(rel) { return rel ? rel.split('/').pop() : t('根目录'); }
+/* 当前若停在隐藏页或 TAG 检索页，返回最后一个正常文件夹路径（给新建/导入等兜底用） */
+function curFolderDir() {
+  return (curDir === HIDDEN || curDir === TAG_PAGE) ? (lastCardDir || '') : curDir;
+}
 function dirCards(rel) { return cardsIn(rel).length; }
 /* ---------------- 滚动按钮 ---------------- */
 function updateScrollBtns() {
@@ -710,7 +732,7 @@ function remapPaths(oldRel, newRel) {
     }
   }
 
-  if (curDir && curDir !== HIDDEN) {
+  if (curDir && curDir !== HIDDEN && curDir !== TAG_PAGE) {
     const nc = mapRel(curDir);
     if (nc !== null && nc !== curDir) {
       curDir = nc;
@@ -765,7 +787,7 @@ async function revealPath(rel) {
 async function newFolder() {
   const name = await askText(t('新文件夹名称（会真的在磁盘上创建）：'), '', t('例如：风格 Style'));
   if (!name || !name.trim()) return;
-  const base = curDir === HIDDEN ? '' : curDir;
+  const base = (curDir === HIDDEN || curDir === TAG_PAGE) ? (lastCardDir || '') : curDir;
   const rel = (base ? base + '/' : '') + name.trim().replace(/[\\/:*?"<>|]/g, '_');
   try {
     const d = await postJson('/api/mkdir', { path: rel });
@@ -1091,21 +1113,21 @@ async function deleteLoraFile(rel) {
 }
 
 function importLora(dir) {
-  importDir = dir === undefined ? curDir : dir;
+  importDir = dir === undefined ? curFolderDir() : dir;
   $('#file-lora').value = '';
   $('#file-lora').click();
 }
 
 /* ---------------- 拖放上传 ---------------- */
 function anyModalOpen() {
-  return !$('#modal').hidden || !$('#modal-card').hidden || !$('#modal-move').hidden || !$('#modal-preview').hidden;
+  return !$('#modal').hidden || !$('#modal-card').hidden || !$('#modal-move').hidden || !$('#modal-preview').hidden || !$('#modal-tags').hidden;
 }
 const LORA_EXT = /\.(safetensors|sft|ckpt|pt|pth|bin)$/i;
 
 function dropTargetDir(ev) {
   const tile = ev.target && ev.target.closest ? ev.target.closest('.tile[data-dir]') : null;
   if (tile) return tile.dataset.dir;
-  if (curDir === HIDDEN) return '';
+  if (curDir === HIDDEN || curDir === TAG_PAGE) return lastCardDir || '';
   return curDir;
 }
 
@@ -1205,7 +1227,11 @@ function renderTree() {
                 d.name, lv, treeCardCount(d.rel));
   });
 
-  const foot = row(HIDDEN, '<span class="ic plain">🙈</span>', t('隐藏'), 0, lib.hidden.length);
+  const tagCnt = TAG_ROWS.length ? (TAG_ROWS.length >= 10000 ? (TAG_ROWS.length / 1000).toFixed(0) + 'k' : TAG_ROWS.length) : '';
+  const tagFoot = `<div class="cat ${curDir === TAG_PAGE ? 'active' : ''}" data-dir="${TAG_PAGE}">
+       <span class="ic plain">🏷</span><span class="dname">${esc(t('TAG 检索'))}</span><span class="cnt">${tagCnt}</span>
+     </div>`;
+  const foot = tagFoot + row(HIDDEN, '<span class="ic plain">🙈</span>', t('隐藏'), 0, lib.hidden.length);
 
   const cats = $('#cats-list');
   if (!cats) { $('#cats').innerHTML = html + foot; return; }
@@ -1351,9 +1377,11 @@ function dirOfCard(c) {
 function navApply(dir) {
   expandPath(dir);
   curDir = dir;
+  if (dir !== HIDDEN && dir !== TAG_PAGE) lastCardDir = dir;
   sel = [];
   $('#search').value = '';
   render();
+  if (dir === TAG_PAGE) setTimeout(() => { const q = $('#tp-q'); if (q) q.focus(); }, 30);
   scrollTop();
 }
 
@@ -1369,6 +1397,22 @@ window.addEventListener('popstate', (e) => {
 });
 
 function renderMain() {
+  if (curDir !== TAG_PAGE) {
+    const tp = $('#tagpage'); if (tp) tp.hidden = true;
+    $('#scroller').hidden = false;
+  }
+  if (curDir === TAG_PAGE) {
+    if (curDir !== HIDDEN) sel = [];
+    renderSel();
+    $('#tagpage').hidden = false;
+    $('#scroller').hidden = true;
+    $('#scroller-btns').hidden = true;
+    const metaN = TAG_ROWS.length ? t('共 {n} 个词条', { n: TAG_ROWS.length.toLocaleString() }) : t('词表加载中…');
+    $('#crumb').innerHTML = `🏷 ${esc(t('TAG 检索'))} <span class="sep">·</span> ${esc(metaN)}`;
+    renderTagPage();
+    return;
+  }
+  if (curDir !== HIDDEN) lastCardDir = curDir;
   const q = $('#search').value.trim().toLowerCase();
 
   if (curDir === HIDDEN) {
@@ -2498,6 +2542,7 @@ function updateSaveState() {
 
 function closeChild(saved) {
   setEdHint(false);
+  if (!$('#modal-tags').hidden) closeTagPick(false);
   if (!saved) {
     // 没保存就关窗：把本次新复制进来的图删掉，原图不动
     if (edPending.size) removeImageFiles([...edPending], false);   // 未保存的新图：直接删
@@ -2613,7 +2658,7 @@ function openCard(cardId) {
   $('#cd-tip').textContent = c && c.path
     ? '换文件夹会把 LoRA 文件真的挪过去（旧工作流里存的路径会失效，挪完要重启 ComfyUI）。'
     : '这张卡没绑定 LoRA 文件，换文件夹只是换个位置放卡片。';
-  fillFolderSelect($('#cd-folder'), c ? (c.path ? parentOf(c.path) : c.dir || '') : (curDir === HIDDEN ? '' : curDir));
+  fillFolderSelect($('#cd-folder'), c ? (c.path ? parentOf(c.path) : c.dir || '') : curFolderDir());
   $('#modal-card').hidden = false;
   setTimeout(() => $('#cd-title').focus(), 30);
 }
@@ -2803,9 +2848,528 @@ async function doMove() {
   toast(fail ? `${ok} ok / ${fail} failed` : t('已移动 ') + ok + t(' 项'), fail > 0);
 }
 
+/* ---------------- TAG 中英文检索：独立页 + 编辑器 Tab 弹窗 ---------------- */
+const TAG_CATS = [
+  { id: '', key: '全部分类' },
+  { id: '0', key: '一般 tag' },
+  { id: 'q', key: '质量词' },
+  { id: '1', key: '画师' },
+  { id: '4', key: '角色' },
+  { id: '3', key: '版权' },
+  { id: '5', key: '元数据' },
+];
+const TAG_CAT_KEY = { '0': '一般 tag', '1': '画师', '4': '角色', '3': '版权', '5': '元数据', 'q': '质量词' };
+const QUALITY_ZH = {
+  masterpiece: '杰作', best_quality: '最高质量', great_quality: '极佳质量',
+  good_quality: '优质', normal_quality: '普通质量', high_quality: '高质量',
+  low_quality: '低质量', worst_quality: '最差质量', bad_quality: '劣质',
+  score_7: '评分7', score_8: '评分8', score_9: '评分9',
+  very_aesthetic: '极具美感', aesthetic: '美感',
+};
+function qualityTagRows() {
+  return [...QUALITY].map((tag) => {
+    const key = tag.toLowerCase();
+    return { tag, key, nkey: key.replace(/_/g, ''), zh: QUALITY_ZH[key] || '质量词', cat: 'q' };
+  });
+}
+const TAG_PAGE_LIMIT = 150;
+const TAG_PICK_LIMIT = 120;
+
+let tagTray = [];                    // 暂存区 [{ tag, zh, cat }]，会话内保留，切页不丢
+let tagPageCat = '';                 // TAG 页当前分类筛选（'' = 全部）
+let tagPageItems = [];               // 当前页面结果（供点击按索引取回）
+let tagPrefsInit = false;
+let tpTimer = null, tpkTimer = null;
+let trayDragFrom = null;
+const tagPick = { s: 0, e: 0, active: 0, items: [], lastText: '' };
+
+function tagCatLabel(cat) { return t(TAG_CAT_KEY[cat] || '一般 tag'); }
+function tagUnderscore() { return !!(lib && lib.ui && lib.ui.tagUnderscore); }
+function tagAt() { return !lib || !lib.ui || lib.ui.tagAt === undefined ? true : !!lib.ui.tagAt; }
+
+/* 转成实际写进提示词的形式：普通 tag 默认下划线换空格（质量分 score_* 除外）；画师默认带 @ */
+function tagToPrompt(tag, cat) {
+  if (cat === '1') return (tagAt() ? '@' : '') + tag;
+  if (cat === 'q') return tag;             // 质量词（best_quality / score_9 等）保留下划线才有效
+  return (tagUnderscore() || /^(score_|rating_)/.test(tag)) ? tag : tag.replace(/_/g, ' ');
+}
+
+/* 中英文搜索：精确 > 前缀 > 词首 > 子串 > 去空格连写；中文按译名精确/前缀/包含匹配 */
+function searchTags(query, catFilter, limit) {
+  const raw = String(query || '').trim();
+  if (!raw) return { items: [], total: 0 };
+  const qLower = raw.toLowerCase();
+  const qUnder = qLower.replace(/^@+/, '').replace(/\s+/g, '_');
+  const qCompact = qUnder.replace(/_/g, '');
+  const hasNonAscii = /[^\x00-\x7f]/.test(raw);
+  const scored = [];
+
+  for (let i = 0; i < TAG_ROWS.length; i++) {
+    const r = TAG_ROWS[i];
+    if (catFilter && r.cat !== catFilter) continue;
+    const key = r.key;
+    let s = Infinity;
+    if (qUnder) {
+      if (key === qUnder) s = 0;
+      else if (key.startsWith(qUnder)) s = 10 + key.length * 0.01;
+      else if (key.includes('_' + qUnder)) s = 22 + key.length * 0.01;
+      else if (key.includes(qUnder)) s = 35 + key.length * 0.01;
+      else if (qCompact.length >= 3 && r.nkey.includes(qCompact)) s = 55 + key.length * 0.01;
+    }
+    if (hasNonAscii && r.zh) {
+      let zs = Infinity;
+      if (r.zh === raw) zs = 1;
+      else if (r.zh.startsWith(raw)) zs = 11 + r.zh.length * 0.03;
+      else if (r.zh.includes(raw)) zs = 28 + r.zh.length * 0.03;
+      if (zs < s) s = zs;
+    }
+    if (s !== Infinity) scored.push({ r, s });
+  }
+  scored.sort((a, b) => a.s - b.s || a.r.key.length - b.r.key.length || (a.r.key < b.r.key ? -1 : a.r.key > b.r.key ? 1 : 0));
+  const cap = limit || 120;
+  return { items: scored.slice(0, cap).map((x) => x.r), total: scored.length };
+}
+
+function tpSepValue() {
+  const sel = $('#tp-sep');
+  return (sel ? sel.value : ', ').replace('\\n', '\n');
+}
+
+function refreshTagSearchViews(failed) {
+  renderTree();
+  if (curDir === TAG_PAGE) renderTagPage(!!failed);
+  if (!$('#modal-tags').hidden) renderTagPickList(false, !!failed);
+}
+
+function renderTagCats() {
+  const box = $('#tp-cats');
+  if (!box) return;
+  box.innerHTML = TAG_CATS.map((c) =>
+    `<button type="button" class="tp-catpill ${tagPageCat === c.id ? 'active' : ''}" data-tpcat="${esc(c.id)}">${esc(t(c.key))}</button>`
+  ).join('');
+}
+
+function renderTagPage(failed) {
+  if (curDir !== TAG_PAGE || !$('#tagpage')) return;
+  if (!tagPrefsInit) {
+    tagPrefsInit = true;
+    const sepSel = $('#tp-sep');
+    if (lib.ui && lib.ui.tagSep && Array.from(sepSel.options).some((o) => o.value === lib.ui.tagSep)) {
+      sepSel.value = lib.ui.tagSep;
+    }
+  }
+  $('#tp-underscore').checked = tagUnderscore();
+  $('#tp-at').checked = tagAt();
+  renderTagCats();
+
+  const res = $('#tp-results');
+  if (!TAG_ROWS.length) {
+    res.innerHTML = `<div class="tp-empty">${failed
+      ? `${esc(t('词表加载失败，请重试'))}<br><button type="button" class="btn" id="tp-retry">${esc(t('重试'))}</button>`
+      : esc(t('词表加载中…'))}</div>`;
+    $('#tp-meta').textContent = '';
+    if (!failed) loadTags().then((rows) => { if (rows && rows.length) renderTagPage(false); });
+    renderTray();
+    return;
+  }
+
+  const q = $('#tp-q').value;
+  const { items, total } = searchTags(q, tagPageCat, TAG_PAGE_LIMIT);
+  tagPageItems = items;
+
+  if (!q.trim()) {
+    $('#tp-meta').textContent = `${t('输入中文或英文关键词开始搜索（如「长发」「blue hair」）')} · ${t('共 {n} 个词条', { n: TAG_ROWS.length.toLocaleString() })} · ${t('右键词条复制单个')}`;
+  } else {
+    $('#tp-meta').textContent = total > items.length
+      ? t('共命中 {n} 个，显示前 {m} 个', { n: total, m: items.length })
+      : t('共命中 {n} 个', { n: total });
+  }
+
+  if (!items.length) {
+    res.innerHTML = `<div class="tp-empty">${q.trim() ? `${esc(t('没有找到相关 tag'))}：${esc(q)}` : esc(t('输入中文或英文关键词开始搜索（如「长发」「blue hair」）'))}</div>`;
+  } else {
+    res.innerHTML = items.map((r, i) => {
+      const inTray = tagTray.some((x) => x.tag === r.tag);
+      const tip = (r.zh ? r.zh + '\n' : '') + r.tag + '\n' + t('点上面词条加入/移除 · 下面词签拖动排序');
+      return `<div class="tp-card ${inTray ? 'in-tray' : ''}" data-ti="${i}" title="${esc(tip)}">
+        <div class="tc-top"><span class="tc-tag tpc-${esc(r.cat)}">${esc(r.tag)}</span>${r.zh ? `<span class="tc-zh">${esc(r.zh)}</span>` : ''}</div>
+        <div class="tc-bottom"><span class="tc-badge">${esc(tagCatLabel(r.cat))}</span><span class="tc-mark">${inTray ? '✓' : '＋'}</span></div>
+      </div>`;
+    }).join('');
+  }
+  renderTray();
+}
+
+/* 只刷新结果卡片的「已选」标记，不重排网格、不动滚动位置 */
+function syncResultTrayMarks() {
+  const inSet = new Set(tagTray.map((x) => x.tag));
+  document.querySelectorAll('#tp-results .tp-card').forEach((el) => {
+    const r = tagPageItems[Number(el.dataset.ti)];
+    if (!r) return;
+    const on = inSet.has(r.tag);
+    el.classList.toggle('in-tray', on);
+    const m = el.querySelector('.tc-mark');
+    if (m) m.textContent = on ? '✓' : '＋';
+  });
+}
+
+function renderTray() {
+  const chips = $('#tp-chips');
+  if (!chips) return;
+  const keepTop = chips.scrollTop;
+  $('#tp-tray-n').textContent = String(tagTray.length);
+  chips.dataset.empty = t('还没有选择 tag，点上面词条加入');
+  chips.innerHTML = tagTray.map((x, i) => {
+    const txt = tagToPrompt(x.tag, x.cat);
+    return `<span class="tp-chip" draggable="true" data-ci="${i}" title="${esc(x.tag)}">
+      <span class="ch-txt tpc-${esc(x.cat)}">${esc(txt)}</span>${x.zh && x.zh !== txt ? `<span class="ch-zh">${esc(x.zh)}</span>` : ''}<button type="button" class="ch-x" data-rm="${i}" title="${esc(t('删除'))}">✕</button>
+    </span>`;
+  }).join('');
+  chips.scrollTop = keepTop;
+  const joined = tagTray.map((x) => tagToPrompt(x.tag, x.cat)).join(tpSepValue());
+  $('#tp-preview').textContent = joined;
+  syncResultTrayMarks();
+}
+
+function toggleTagInTray(row) {
+  const i = tagTray.findIndex((x) => x.tag === row.tag);
+  if (i >= 0) tagTray.splice(i, 1);
+  else tagTray.push({ tag: row.tag, zh: row.zh, cat: row.cat });
+  renderTray();
+}
+
+/* ---------------- 编辑器 Tab 快速查询弹窗 ---------------- */
+function openTagPick() {
+  if ($('#modal').hidden) return;
+  const ta = $('#ed-body');
+  tagPick.s = ta.selectionStart;
+  tagPick.e = ta.selectionEnd;
+  tagPick.lastText = '';
+  tagPick.active = 0;
+
+  // 用光标所在的这一段（逗号/换行分隔）预填搜索词：输入 half 个词按 Tab 最顺手
+  let pre = '';
+  const val = ta.value;
+  if (tagPick.e > tagPick.s) {
+    pre = val.slice(tagPick.s, tagPick.e).trim();
+  } else {
+    const a = Math.max(val.lastIndexOf(',', tagPick.s - 1), val.lastIndexOf('，', tagPick.s - 1), val.lastIndexOf('\n', tagPick.s - 1)) + 1;
+    const ends = [val.indexOf(',', tagPick.e), val.indexOf('，', tagPick.e), val.indexOf('\n', tagPick.e)].filter((x) => x >= 0);
+    const b = ends.length ? Math.min.apply(null, ends) : val.length;
+    pre = val.slice(a, b).trim();
+  }
+  pre = pre.replace(/^[([{]+/, '').replace(/[)\]}]+$/, '').replace(/:\s*[\d.]+\s*$/, '').trim();
+  if (pre.length > 30 || /[,，\n<>]/.test(pre)) pre = '';
+
+  $('#tpk-q').value = pre;
+  $('#tpk-cat').value = '';
+  $('#modal-tags').hidden = false;
+  renderTagPickList(true);
+  loadTags().then(() => { if (!$('#modal-tags').hidden) renderTagPickList(false); });
+  setTimeout(() => {
+    if ($('#modal-tags').hidden) return;
+    const q = $('#tpk-q');
+    q.focus();
+    q.select();
+  }, 20);
+}
+
+function closeTagPick(refocus) {
+  $('#modal-tags').hidden = true;
+  if (refocus !== false && !$('#modal').hidden) {
+    const ta = $('#ed-body');
+    ta.focus();
+    try { ta.setSelectionRange(tagPick.s, tagPick.e); } catch (_) {}
+  }
+}
+
+function renderTagPickList(resetActive, failed) {
+  const list = $('#tpk-list');
+  if (!list || $('#modal-tags').hidden) return;
+  if (!TAG_ROWS.length) {
+    tagPick.items = [];
+    $('#tpk-meta').textContent = failed ? t('词表加载失败，请重试') : t('词表加载中…');
+    list.innerHTML = `<div class="tp-empty">${esc($('#tpk-meta').textContent)}</div>`;
+    if (!failed && !TAG_LOAD_PROMISE) loadTags().then(() => { if (!$('#modal-tags').hidden) renderTagPickList(false); });
+    return;
+  }
+  const q = $('#tpk-q').value;
+  const { items, total } = searchTags(q, $('#tpk-cat').value, TAG_PICK_LIMIT);
+  tagPick.items = items;
+  if (resetActive) tagPick.active = 0;
+  tagPick.active = Math.max(0, Math.min(tagPick.active, items.length - 1));
+
+  let meta = '';
+  if (!q.trim()) meta = t('输入中文或英文关键词开始搜索');
+  else meta = total > items.length ? t('共命中 {n} 个，显示前 {m} 个', { n: total, m: items.length }) : t('共命中 {n} 个', { n: total });
+  $('#tpk-meta').innerHTML = `${esc(meta)}<span id="tpk-last" style="color:var(--hl-trig);font-weight:600"></span>`;
+  updateTagPickFeedback();
+
+  if (!items.length) {
+    list.innerHTML = `<div class="tp-empty" style="padding:22px 10px">${q.trim() ? esc(t('没有找到相关 tag')) : esc(t('输入中文或英文关键词开始搜索'))}</div>`;
+    return;
+  }
+  list.innerHTML = items.map((r, i) => {
+    const txt = tagToPrompt(r.tag, r.cat);
+    return `<div class="tpk-item ${i === tagPick.active ? 'active' : ''}" data-pi="${i}" title="${esc(r.tag)}">
+      <span class="tk-tag tpc-${esc(r.cat)}">${esc(txt)}</span>${r.zh && r.zh !== txt ? `<span class="tk-zh">${esc(r.zh)}</span>` : ''}<span class="tk-cat">${esc(tagCatLabel(r.cat))}</span>
+    </div>`;
+  }).join('');
+}
+
+function updateTagPickFeedback() {
+  const el = $('#tpk-last');
+  if (el) el.textContent = tagPick.lastText ? `${t('上次填入：')}${tagPick.lastText}` : '';
+}
+
+function tagPickMove(delta) {
+  const n = tagPick.items.length;
+  if (!n) return;
+  tagPick.active = (tagPick.active + delta + n) % n;
+  const list = $('#tpk-list');
+  list.querySelectorAll('.tpk-item').forEach((el, i) => el.classList.toggle('active', i === tagPick.active));
+  const cur = list.querySelector('.tpk-item.active');
+  if (cur) cur.scrollIntoView({ block: 'nearest' });
+}
+
+/* 在 [s, e] 插入文本并自动补齐两侧逗号，不动其它已有文字；返回插入后的光标位置 */
+function insertTagTextAtCursor(text, s, e) {
+  const ta = $('#ed-body');
+  const val = ta.value;
+  s = Math.max(0, Math.min(val.length, s));
+  e = Math.max(s, Math.min(val.length, e));
+  const leftBase = val.slice(0, s).replace(/[ \t]+$/, '');
+  const rightBase = val.slice(e).replace(/^[ \t]+/, '');
+  let pre = '', post = '';
+  if (!leftBase) pre = '';
+  else if (/[,，]$/.test(leftBase)) pre = ' ';
+  else if (leftBase.endsWith('\n')) pre = '';
+  else pre = ', ';
+
+  if (!rightBase || /^[,，\n]/.test(rightBase)) post = '';
+  else post = ', ';
+
+  ta.value = leftBase + pre + text + post + rightBase;
+  const pos = (leftBase + pre + text).length;
+  ta.focus();
+  ta.setSelectionRange(pos, pos);
+  const hl = $('#ed-hl');
+  if (hl) { hl.scrollTop = ta.scrollTop; hl.scrollLeft = ta.scrollLeft; }
+  const fbtn = $('#ed-format');
+  if (fbtn && fbtn.dataset.undo === '1') { fbtn.dataset.undo = ''; fbtn.dataset.before = ''; fbtn.textContent = t('格式化'); }
+  renderEditorHl();
+  updateSaveState();
+  return pos;
+}
+
+function insertFromTagPick(row, keepOpen) {
+  if (!row) return;
+  const ptag = tagToPrompt(row.tag, row.cat);
+  const pos = insertTagTextAtCursor(ptag, tagPick.s, tagPick.e);
+  tagPick.s = tagPick.e = pos;
+  tagPick.lastText = ptag;
+  if (keepOpen) {
+    updateTagPickFeedback();
+    const q = $('#tpk-q');
+    q.focus();
+    q.select();
+  } else {
+    closeTagPick(true);
+  }
+}
+
+function bindTagSearchUI() {
+  /* 独立页 */
+  $('#tp-q').addEventListener('input', () => {
+    clearTimeout(tpTimer);
+    tpTimer = setTimeout(() => renderTagPage(false), 80);
+  });
+  $('#tp-q').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.isComposing) {
+      // 回车把第一个结果放进暂存区，省得换鼠标
+      if (tagPageItems.length) { e.preventDefault(); toggleTagInTray(tagPageItems[0]); }
+    } else if (e.key === 'ArrowDown') {
+      const first = $('#tp-results .tp-card');
+      if (first) { e.preventDefault(); first.focus(); }
+    }
+  });
+  $('#tp-cats').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-tpcat]');
+    if (!b) return;
+    tagPageCat = b.dataset.tpcat;
+    renderTagPage(false);
+  });
+  $('#tp-results').addEventListener('click', (e) => {
+    if (e.target.closest('#tp-retry')) { loadTags(true); return; }
+    const card = e.target.closest('.tp-card[data-ti]');
+    if (!card) return;
+    const r = tagPageItems[Number(card.dataset.ti)];
+    if (r) toggleTagInTray(r);
+  });
+  $('#tp-results').addEventListener('contextmenu', (e) => {
+    const card = e.target.closest('.tp-card[data-ti]');
+    if (!card) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const r = tagPageItems[Number(card.dataset.ti)];
+    if (r) copyText(tagToPrompt(r.tag, r.cat));
+  });
+  $('#tp-underscore').addEventListener('change', (e) => {
+    if (!lib.ui) lib.ui = {};
+    lib.ui.tagUnderscore = e.target.checked;
+    persistUi();
+    renderTray();
+  });
+  $('#tp-at').addEventListener('change', (e) => {
+    if (!lib.ui) lib.ui = {};
+    lib.ui.tagAt = e.target.checked;
+    persistUi();
+    renderTray();
+  });
+  $('#tp-sep').addEventListener('change', () => {
+    if (!lib.ui) lib.ui = {};
+    lib.ui.tagSep = $('#tp-sep').value;
+    persistUi();
+    renderTray();
+  });
+  $('#tp-clear').addEventListener('click', () => {
+    if (!tagTray.length) return;
+    tagTray = [];
+    renderTray();
+  });
+  $('#tp-copy').addEventListener('click', () => {
+    if (!tagTray.length) return toast(t('还没有选择 tag，点上面词条加入'), true);
+    copyText(tagTray.map((x) => tagToPrompt(x.tag, x.cat)).join(tpSepValue()));
+  });
+
+  /* 暂存区词签：移除 + 拖动排序（只用 text/plain，不会触发文件导入遮罩） */
+  $('#tp-chips').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-rm]');
+    if (!b) return;
+    tagTray.splice(Number(b.dataset.rm), 1);
+    renderTray();
+  });
+  const clearChipMarks = () => {
+    trayDragFrom = null;
+    document.querySelectorAll('#tp-chips .tp-chip.dragging, #tp-chips .tp-chip.drop-before').forEach((el) => {
+      el.classList.remove('dragging', 'drop-before');
+    });
+  };
+  $('#tp-chips').addEventListener('dragstart', (e) => {
+    const chip = e.target.closest('.tp-chip');
+    if (!chip) { e.preventDefault(); return; }
+    trayDragFrom = Number(chip.dataset.ci);
+    chip.classList.add('dragging');
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      try { e.dataTransfer.setData('text/plain', 'tag-chip'); } catch (_) {}
+    }
+  });
+  $('#tp-chips').addEventListener('dragover', (e) => {
+    if (trayDragFrom === null) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    document.querySelectorAll('#tp-chips .tp-chip.drop-before').forEach((el) => el.classList.remove('drop-before'));
+    const chip = e.target.closest('.tp-chip');
+    if (chip && Number(chip.dataset.ci) !== trayDragFrom) {
+      const r = chip.getBoundingClientRect();
+      if (e.clientX < r.left + r.width / 2) chip.classList.add('drop-before');
+    }
+  });
+  $('#tp-chips').addEventListener('drop', (e) => {
+    if (trayDragFrom === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const from = trayDragFrom;
+    const chip = e.target.closest('.tp-chip');
+    let to = tagTray.length;
+    if (chip) {
+      const r = chip.getBoundingClientRect();
+      const after = e.clientX >= r.left + r.width / 2;
+      to = Number(chip.dataset.ci) + (after ? 1 : 0);
+    }
+    if (from < to) to--;
+    if (from !== to && tagTray[from]) {
+      const [moved] = tagTray.splice(from, 1);
+      tagTray.splice(to, 0, moved);
+    }
+    clearChipMarks();
+    renderTray();
+  });
+  $('#tp-chips').addEventListener('dragend', clearChipMarks);
+
+  /* 编辑器 Tab 呼出弹窗 + 弹窗内部键盘/鼠标 */
+  $('#ed-tagpick').addEventListener('click', () => openTagPick());
+  $('#ed-body').addEventListener('keydown', (e) => {
+    if (e.key === 'Tab' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing) {
+      e.preventDefault();
+      openTagPick();
+    }
+  });
+  $('#tpk-close').addEventListener('click', () => closeTagPick(true));
+  $('#modal-tags').addEventListener('click', (e) => {
+    if (e.target === $('#modal-tags')) closeTagPick(true);
+  });
+  $('#tpk-q').addEventListener('input', () => {
+    clearTimeout(tpkTimer);
+    tpkTimer = setTimeout(() => renderTagPickList(true), 70);
+  });
+  $('#tpk-cat').addEventListener('change', () => renderTagPickList(true));
+  $('#tpk-list').addEventListener('mousemove', (e) => {
+    const item = e.target.closest('.tpk-item[data-pi]');
+    if (!item) return;
+    const idx = Number(item.dataset.pi);
+    if (idx !== tagPick.active && tagPick.items[idx]) {
+      tagPick.active = idx;
+      $('#tpk-list').querySelectorAll('.tpk-item').forEach((el, i) => el.classList.toggle('active', i === tagPick.active));
+    }
+  });
+  $('#tpk-list').addEventListener('click', (e) => {
+    const item = e.target.closest('.tpk-item[data-pi]');
+    if (!item) return;
+    const r = tagPick.items[Number(item.dataset.pi)];
+    if (r) insertFromTagPick(r, e.shiftKey || e.ctrlKey || e.metaKey);
+  });
+
+  // 捕获阶段拦截弹窗按键，确保 Esc 只关 tag 弹窗、不会把底下编辑器一起关掉
+  document.addEventListener('keydown', (e) => {
+    if ($('#modal-tags').hidden) return;
+    if (e.isComposing || e.keyCode === 229) return;   // 中文输入法选词/上屏键别抢
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeTagPick(true);
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      e.stopPropagation();
+      tagPickMove(1);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      e.stopPropagation();
+      tagPickMove(-1);
+    } else if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      insertFromTagPick(tagPick.items[tagPick.active], false);
+    } else if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      insertFromTagPick(tagPick.items[tagPick.active], true);   // 连续填入：留在弹窗里接着挑下一个
+    }
+  }, true);
+}
+
 /* ---------------- 事件 ---------------- */
 function bind() {
-  $('#search').addEventListener('input', renderMain);
+  bindTagSearchUI();
+  $('#search').addEventListener('input', () => {
+    // 在 TAG 检索页输入顶栏搜索时，回到之前的文件夹里搜卡片
+    if (curDir === TAG_PAGE) {
+      curDir = lastCardDir || '';
+      try { history.replaceState({ dir: curDir }, '', '?dir=' + encodeURIComponent(curDir)); } catch (_) {}
+    }
+    renderMain();
+  });
 
   let rz = null;
   window.addEventListener('resize', () => {
@@ -2816,6 +3380,7 @@ function bind() {
 
   // Alt+← / Alt+→ 也能前进后退
   window.addEventListener('keydown', (e) => {
+    if (!$('#modal-tags').hidden) return;
     if (!e.altKey || e.ctrlKey || e.metaKey) return;
     if (e.key === 'ArrowLeft') { e.preventDefault(); navBack(); }
     else if (e.key === 'ArrowRight') { e.preventDefault(); navForward(); }
@@ -2825,9 +3390,11 @@ function bind() {
     if (dir !== curDir) history.pushState({ dir }, '', '?dir=' + encodeURIComponent(dir));
     expandPath(dir);
     curDir = dir;
+    if (dir !== HIDDEN && dir !== TAG_PAGE) lastCardDir = dir;
     sel = [];
     $('#search').value = '';        // 点分类/文件夹/面包屑 = 退出搜索
     render();
+    if (dir === TAG_PAGE) setTimeout(() => { const q = $('#tp-q'); if (q) q.focus(); }, 30);
     scrollTop();
   };
 
@@ -2947,11 +3514,12 @@ function bind() {
     { label: t('回到根目录'), run: () => goDir('') },
     { sep: true },
     { label: t('重新匹配全部 Civitai'), run: () => rematchEverything() },
-    { label: t('在资源管理器中打开'), run: () => revealPath(curDir) },
+    { label: t('在资源管理器中打开'), run: () => revealPath(curFolderDir()) },
   ]);
 
   $('#cats').addEventListener('contextmenu', (e) => {
     const r = e.target.closest('[data-dir]');
+    if (r && r.dataset.dir === TAG_PAGE) return;
     if (!r || r.dataset.dir === '' || r.dataset.dir === HIDDEN) { sidebarBlankMenu(e); return; }
     const rel = r.dataset.dir;
     showMenu(e, [
@@ -3490,6 +4058,7 @@ function bind() {
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (!$('#modal-tags').hidden) return closeTagPick(true);
       if (!$('#modal-preview').hidden) return closePreview();
       if (!$('#menu').hidden) return hideMenu();
       if (!$('#modal').hidden) return closeChild();
@@ -3509,12 +4078,13 @@ function bind() {
     }
 
     if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
-      if (!$('#modal').hidden) { e.preventDefault(); saveChild(); }
+      if (!$('#modal').hidden && $('#modal-tags').hidden) { e.preventDefault(); saveChild(); }
       else if (!$('#modal-card').hidden) { e.preventDefault(); saveCard(); }
     }
   });
 
   window.addEventListener('beforeunload', (e) => {
+    if (!$('#modal-tags').hidden) closeTagPick(false);
     if (saveTimer) { save(); e.preventDefault(); e.returnValue = ''; }
   });
 }
@@ -3552,7 +4122,8 @@ function bind() {
   const qsel = usp.get('q');          // 调试/收藏用：?q=关键词 直接带搜索
   if (qsel) $('#search').value = qsel;
   const qdir = usp.get('dir');
-  if (qdir && (qdir === HIDDEN || tree.dirs.some((d) => d.rel === qdir))) curDir = qdir;
+  if (qdir && (qdir === HIDDEN || qdir === TAG_PAGE || tree.dirs.some((d) => d.rel === qdir))) curDir = qdir;
+  if (curDir !== HIDDEN && curDir !== TAG_PAGE) lastCardDir = curDir;
 
   bind();
   migrate();
@@ -3561,6 +4132,7 @@ function bind() {
   render();
   history.replaceState({ dir: curDir }, '', '?dir=' + encodeURIComponent(curDir));
   scrollTop();
+  if (curDir === TAG_PAGE) setTimeout(() => { const q = $('#tp-q'); if (q) q.focus(); }, 60);
   if (lib.savedAt) $('#saved').textContent = t('已保存 ') + lib.savedAt.slice(11, 19);
   refreshMissing();
 })();
